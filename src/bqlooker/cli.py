@@ -7,6 +7,8 @@ explicit ``--no-dry-run`` to write anything.
 
 from __future__ import annotations
 
+import contextlib
+import sys
 from pathlib import Path
 from typing import Annotated
 
@@ -27,6 +29,27 @@ from .looker import build_datasource_url
 from .plan import ActionKind, Plan, apply_plan, build_plan
 from .preflight import Severity, run_preflight
 from .wizard import run_wizard
+
+
+def _force_utf8_output() -> None:
+    """Make stdout/stderr able to carry the arrows and dashes this CLI prints.
+
+    A Windows console still defaults to a legacy code page (cp1252) in plenty of setups,
+    including redirected output. Printing an arrow there raises UnicodeEncodeError and takes
+    the whole command down, which is an absurd way to lose a provisioning run. Reconfiguring
+    to UTF-8 with replacement means the worst case is a substituted glyph, not a crash.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        # A detached or already-closed stream cannot be reconfigured; that is not worth
+        # failing the command over.
+        with contextlib.suppress(ValueError, OSError):
+            reconfigure(encoding="utf-8", errors="replace")
+
+
+_force_utf8_output()
 
 app = typer.Typer(
     name="bql",
