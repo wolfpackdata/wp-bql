@@ -1,0 +1,61 @@
+# The default Wolfpack client-analysis environment.
+#
+# Four dataset layers, each a stage in the path from client-supplied raw data to the
+# tables and views Looker Studio actually reads. Copy this file, edit it, and pass
+# `--blueprint ./my-blueprint.yaml` to customise what a new environment gets.
+
+name: standard
+version: 1
+description: >-
+  Wolfpack's default four-layer analytics environment: raw landing, staging, a modelled
+  clean layer, and a curated analysis layer that Looker Studio reads from.
+default_location: US
+
+labels:
+  managed-by: bqlooker
+  blueprint: standard
+
+layers:
+  - key: raw
+    title: Raw landing
+    # Purposes are written in audience-neutral language because they appear verbatim in
+    # both the internal runbook and the document the client reads.
+    purpose: >-
+      The source data exactly as supplied, loaded without transformation. Append-only and
+      never edited by hand, so any downstream result can be traced back to its source.
+    default_table_expiration_days: null
+
+  - key: staging
+    title: Staging
+    purpose: >-
+      Type-cast, deduplicated, renamed. One staging view or table per raw table, with no
+      joins across sources yet. This is where data-quality problems surface.
+    default_table_expiration_days: 90
+
+  - key: clean
+    title: Clean / modelled
+    purpose: >-
+      The conformed business model — joined, deduplicated entities with agreed grain and
+      naming. Everything downstream reads from here rather than from staging.
+    default_table_expiration_days: null
+
+  - key: analysis
+    title: Analysis / serving
+    purpose: >-
+      Curated, aggregated tables and views shaped for a specific question or dashboard.
+      This is the only layer Looker Studio should connect to.
+    default_table_expiration_days: null
+
+# Grants applied to every layer. The default set is empty on purpose: this file is
+# checked into a repo, and a blueprint that ships with a real email address in it is one
+# copy-paste away from granting the wrong person access to a client's data.
+#
+# Add grants here, or let the wizard collect the consultant's address and write them into
+# the saved environment config instead. Example:
+#
+# grants:
+#   - role: READER
+#     kind: userByEmail
+#     member: consultant@example.com
+#     note: Consultant read access across all layers.
+grants: []

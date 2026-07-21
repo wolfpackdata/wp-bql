@@ -1,0 +1,123 @@
+# Setting up BigQuery for your analytics project
+
+**Prepared for:** {{ client_label }}
+**Date:** {{ generated_on }}
+
+This document explains what you are being asked to set up, what access your consultant
+needs, and how to remove that access whenever you want. Nothing here asks you to hand over
+your data — the entire point of this arrangement is that **the data stays in an account you
+own and control.**
+
+---
+
+## What is being set up
+
+Google BigQuery is Google Cloud's data warehouse. It is where your raw data is stored,
+cleaned, and turned into the tables that feed your dashboards. Two things matter about it
+for you:
+
+1. **You own the account and the data in it.** Your consultant works inside your project as
+   a guest. If the engagement ends, you keep everything — the data, the tables, the
+   transformation logic, and the dashboards.
+2. **Storage is inexpensive and it scales.** You are not committing to a platform fee. You
+   pay Google for the storage and the queries you actually use.
+
+Your consultant will create {{ datasets | length }} datasets in your project. A *dataset* is
+just a folder for tables. Each one holds a different stage of the work:
+
+| Dataset | What lives here |
+| --- | --- |
+{% for dataset in datasets -%}
+| `{{ dataset.dataset_id }}` | {{ dataset.description | replace('\n', ' ') }} |
+{% endfor %}
+
+Keeping the stages separate is what makes the work auditable: the raw layer is never edited,
+so any number in a final dashboard can be traced back to the file you originally provided.
+
+---
+
+## Step 1 — Make sure BigQuery is enabled
+
+1. Sign in to the [Google Cloud Console](https://console.cloud.google.com/) with the account
+   that owns your organisation's Google Workspace.
+2. Select (or create) the project you want the analytics work to live in. If you are
+   creating one, name it something recognisable — for example
+   `{{ client_label | lower | replace(' ', '-') }}-analytics`.
+3. Go to **APIs & Services → Enabled APIs & services**, click **+ Enable APIs and Services**,
+   search for **BigQuery API**, and enable it if it is not already on.
+4. Confirm the project has a billing account attached (**Billing** in the left menu). BigQuery
+   has a free tier, but a project with no billing account cannot run queries at all.
+
+> **Note:** enabling billing does not mean you will be charged immediately. Google's free
+> tier currently covers a meaningful amount of storage and query volume, and your consultant
+> can set a cap. Ask for a cost estimate before any large data load.
+
+---
+
+## Step 2 — Grant your consultant access
+
+Your consultant's Google account is:
+
+> **{{ consultant_email }}**
+
+In the Cloud Console, go to **IAM & Admin → IAM**, click **+ Grant access**, and paste that
+address into **New principals**. Then add these roles:
+
+| Role to add | Why it is needed |
+| --- | --- |
+{% for role in roles -%}
+| **{{ role.name }}** (`{{ role.role }}`) | {{ role.why }} |
+{% endfor %}
+
+Click **Save**.
+
+### What these roles do *not* allow
+
+These are deliberately scoped to BigQuery only. They do **not** grant:
+
+- access to any other Google Cloud service in your project,
+- access to your Gmail, Drive, or any other Google Workspace data,
+- the ability to add other people, change billing, or delete the project,
+- the ability to grant themselves further permissions.
+
+If you would prefer to start with read-only access and widen it later, grant
+**BigQuery Data Viewer** (`roles/bigquery.dataViewer`) and **BigQuery Job User** instead, and
+tell your consultant — they will not be able to create the datasets, so you will need to
+either create them yourself or widen the access when you are ready.
+
+---
+
+## Step 3 — Confirm it worked
+
+Tell your consultant the **project ID** (not the display name — the ID is the one that looks
+like `{{ client_label | lower | replace(' ', '-') }}-analytics-4821`, shown on the Cloud
+Console home page). They will run a check from their side and confirm they can see the
+project. If anything is missing, they will tell you exactly which role to add.
+
+---
+
+## Removing access later
+
+You can revoke access at any time, without notice and without involving anyone else:
+
+1. **IAM & Admin → IAM**
+2. Find **{{ consultant_email }}** in the list
+3. Click the pencil icon, then the bin icon beside each role, then **Save**
+
+Access stops immediately. Everything in the project — data, tables, transformation logic —
+remains yours and stays exactly where it is.
+
+---
+
+## Questions worth asking your consultant
+
+- What will this cost per month at our data volume?
+- Where will the data be stored geographically? *(This project is set to
+  **{{ env.location }}**, and it cannot be changed after the datasets are created.)*
+- Who else will have access, and under what account?
+- What happens to the dashboards if we end the engagement?
+
+---
+
+*This document was generated for the {{ env.display_name }} environment on
+{{ generated_on }}.*

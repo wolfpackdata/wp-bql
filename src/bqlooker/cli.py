@@ -1,0 +1,331 @@
+"""The ``bql`` command line interface.
+
+Design rule, from CLAUDE.md: anything that mutates real Google Cloud state supports
+``--dry-run`` and prints the full plan first. ``apply`` is dry by default and needs an
+explicit ``--no-dry-run`` to write anything.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+
+from . import __version__
+from .blueprint import list_builtin_blueprints, load_blueprint
+from .config import Settings
+from .docgen import write_documents
+from .environment import Environment
+from .errors import BqlError
+from .gcp.gateway import BigQueryGateway
+from .gcp.memory import InMemoryBigQueryGateway
+from .looker import build_datasource_url
+from .plan import ActionKind, Plan, apply_plan, build_plan
+from .preflight import Severity, run_preflight
+from .wizard import run_wizard
+
+app = typer.Typer(
+    name="bql",
+    help="Provision standardized, layered BigQuery analytics environments.",
+    no_args_is_help=True,
+    add_completion=False,
+)
+console = Console()
+
+OfflineOption = Annotated[
+    bool,
+    typer.Option(
+        "--offline",
+        help="Run against an in-memory stand-in instead of real BigQuery. No credentials needed.",
+    ),
+]
+DataDirOption = Annotated[
+    Path | None,
+    typer.Option("--data-dir", help="Override the data directory for this command only."),
+]
+
+
+def _settings(data_dir: Path | None = None) -> Settings:
+    settings = Settings.load(data_dir)
+    if settings.is_test_instance() or data_dir is not None:
+        console.print(
+            f"[yellow]TEST INSTANCE[/yellow] — data directory: [dim]{settings.data_dir}[/dim]"
+        )
+    return settings
+
+
+def _gateway(project_id: str, offline: bool, settings: Settings) -> BigQueryGateway:
+    """Build the right gateway, keeping the offline path a single obvious branch."""
+    if offline:
+        console.print(
+            "[yellow]offline mode[/yellow] — nothing will be read from or written to Google Cloud"
+        )
+        return InMemoryBigQueryGateway(project_id=project_id)
+
+    from .gcp.bigquery import BigQueryGateway as RealGateway
+
+    gateway = RealGateway(project_id, settings.impersonate_service_account)
+    console.print(f"[dim]authenticated via {gateway.credential_source}[/dim]")
+    return gateway
+
+
+# ---- commands -------------------------------------------------------------------------
+
+
+@app.command()
+def version() -> None:
+    """Print the installed version."""
+    console.print(f"bqlooker {__version__}")
+
+
+@app.command()
+def blueprints() -> None:
+    """List the built-in environment blueprints."""
+    table = Table(title="Built-in blueprints")
+    table.add_column("Name", style="cyan")
+    table.add_column("Layers")
+    table.add_column("Description")
+
+    for name in list_builtin_blueprints():
+        blueprint = load_blueprint(name)
+        table.add_row(
+            name,
+            " → ".join(layer.key for layer in blueprint.layers),
+            blueprint.description.strip(),
+        )
+    console.print(table)
+
+
+@app.command()
+def new(
+    data_dir: DataDirOption = None,
+    blueprint_name: Annotated[
+        str, typer.Option("--blueprint", help="Built-in blueprint name or path to a YAML file.")
+    ] = "standard",
+) -> None:
+    """Walk through creating a new environment (the wizard)."""
+    settings = _settings(data_dir)
+    environment = run_wizard(console, settings, blueprint_name)
+    path = environment.save(settings)
+    console.print(f"\n[green]Saved[/green] environment [cyan]{environment.slug}[/cyan] → {path}")
+    console.print(
+        f"\nNext:  [bold]bql plan {environment.slug}[/bold]   "
+        f"then  [bold]bql apply {environment.slug} --no-dry-run[/bold]"
+    )
+
+
+@app.command(name="list")
+def list_environments(data_dir: DataDirOption = None) -> None:
+    """List saved environments."""
+    settings = _settings(data_dir)
+    environments = Environment.list_all(settings)
+    if not environments:
+        console.print("No environments saved yet. Run [bold]bql new[/bold] to create one.")
+        return
+
+    table = Table(title=f"Environments in {settings.data_dir}")
+    table.add_column("Slug", style="cyan")
+    table.add_column("Project")
+    table.add_column("Location")
+    table.add_column("Blueprint")
+    table.add_column("Client")
+    for environment in environments:
+        table.add_row(
+            environment.slug,
+            environment.project_id,
+            environment.location,
+            environment.blueprint_name,
+            environment.client_name or "—",
+        )
+    console.print(table)
+
+
+@app.command()
+def doctor(
+    slug: str,
+    offline: OfflineOption = False,
+    data_dir: DataDirOption = None,
+) -> None:
+    """Run pre-flight checks against an environment without changing anything."""
+    settings = _settings(data_dir)
+    environment = Environment.load(settings, slug)
+    blueprint = environment.load_blueprint()
+    gateway = _gateway(environment.project_id, offline, settings)
+
+    report = run_preflight(gateway, environment, blueprint)
+
+    table = Table(title=f"Pre-flight — {slug} ({environment.project_id})")
+    table.add_column("Check")
+    table.add_column("Result")
+    table.add_column("Detail")
+    styles = {Severity.OK: "green", Severity.WARN: "yellow", Severity.FAIL: "red"}
+    for check in report.checks:
+        style = styles[check.severity]
+        table.add_row(check.name, f"[{style}]{check.severity.value}[/{style}]", check.detail)
+    console.print(table)
+
+    if not report.ok:
+        raise typer.Exit(code=2)
+
+
+@app.command()
+def plan(
+    slug: str,
+    offline: OfflineOption = False,
+    data_dir: DataDirOption = None,
+) -> None:
+    """Show what applying this environment would change."""
+    settings = _settings(data_dir)
+    environment = Environment.load(settings, slug)
+    blueprint = environment.load_blueprint()
+    gateway = _gateway(environment.project_id, offline, settings)
+
+    result = build_plan(gateway, environment, blueprint)
+    _print_plan(result)
+
+
+@app.command()
+def apply(
+    slug: str,
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run/--no-dry-run",
+            help="Dry run by default. Pass --no-dry-run to actually write to Google Cloud.",
+        ),
+    ] = True,
+    skip_preflight: Annotated[
+        bool, typer.Option("--skip-preflight", help="Apply even if pre-flight checks fail.")
+    ] = False,
+    offline: OfflineOption = False,
+    data_dir: DataDirOption = None,
+) -> None:
+    """Bring a project in line with its environment blueprint."""
+    settings = _settings(data_dir)
+    environment = Environment.load(settings, slug)
+    blueprint = environment.load_blueprint()
+    gateway = _gateway(environment.project_id, offline, settings)
+
+    report = run_preflight(gateway, environment, blueprint)
+    for check in report.failures:
+        console.print(f"[red]pre-flight failed[/red] — {check.name}: {check.detail}")
+    for check in report.warnings:
+        console.print(f"[yellow]warning[/yellow] — {check.name}: {check.detail}")
+    if not report.ok and not skip_preflight:
+        console.print("\nFix the failures above, or re-run with --skip-preflight to override.")
+        raise typer.Exit(code=2)
+
+    result = build_plan(gateway, environment, blueprint)
+    _print_plan(result)
+
+    if result.is_empty:
+        return
+
+    if dry_run:
+        console.print(
+            Panel(
+                "This was a [bold]dry run[/bold]. Nothing was changed.\n"
+                f"To apply for real:  [bold]bql apply {slug} --no-dry-run[/bold]",
+                border_style="yellow",
+            )
+        )
+        return
+
+    console.print(
+        f"\n[bold red]Applying to real project {environment.project_id}[/bold red] "
+        f"({len(result.changes)} change(s))"
+    )
+    for line in apply_plan(gateway, result, dry_run=False):
+        console.print(f"  [green]✓[/green] {line}")
+
+    written = write_documents(settings, environment, blueprint)
+    console.print("\nDocumentation regenerated:")
+    for path in written:
+        console.print(f"  {path}")
+
+
+@app.command()
+def docs(slug: str, data_dir: DataDirOption = None) -> None:
+    """Regenerate the client authorization guide and the internal runbook."""
+    settings = _settings(data_dir)
+    environment = Environment.load(settings, slug)
+    written = write_documents(settings, environment)
+    console.print("Written:")
+    for path in written:
+        console.print(f"  {path}")
+
+
+@app.command()
+def looker(slug: str, data_dir: DataDirOption = None) -> None:
+    """Print Looker Studio links for this environment's analysis layer.
+
+    Looker Studio has no report-creation API, so the useful thing a tool can do is hand you
+    a pre-filled 'create data source' URL rather than pretend it can build the dashboard.
+    """
+    settings = _settings(data_dir)
+    environment = Environment.load(settings, slug)
+    blueprint = environment.load_blueprint()
+
+    analysis = [
+        spec for spec in environment.desired_datasets(blueprint) if spec.layer_key == "analysis"
+    ]
+    if not analysis:
+        console.print(
+            "[yellow]This blueprint has no 'analysis' layer.[/yellow] "
+            "Connect Looker Studio to whichever layer serves your dashboards."
+        )
+        return
+
+    dataset = analysis[0].dataset_id
+    console.print(
+        Panel(
+            f"Connect Looker Studio to [cyan]{environment.project_id}.{dataset}[/cyan]\n\n"
+            f"{build_datasource_url(environment.project_id, dataset, 'YOUR_TABLE')}\n\n"
+            "[dim]Replace YOUR_TABLE with the table or view you want to chart. Looker Studio "
+            "cannot be driven headlessly — you will click through one screen to save it.[/dim]",
+            title="Looker Studio",
+            border_style="cyan",
+        )
+    )
+
+
+def _print_plan(result: Plan) -> None:
+    table = Table(title=f"Plan — {result.environment_slug} → {result.project_id}")
+    table.add_column("Action")
+    table.add_column("Dataset", style="cyan")
+    table.add_column("Why")
+
+    styles = {
+        ActionKind.CREATE_DATASET: "green",
+        ActionKind.UPDATE_DATASET: "yellow",
+        ActionKind.NO_CHANGE: "dim",
+    }
+    for action in result.actions:
+        style = styles[action.kind]
+        table.add_row(
+            f"[{style}]{action.kind.value}[/{style}]",
+            action.dataset_id,
+            "; ".join(action.reasons) or "—",
+        )
+    console.print(table)
+    console.print(f"[bold]{result.summary()}[/bold]")
+
+    for warning in result.warnings:
+        console.print(f"[yellow]warning[/yellow] — {warning}")
+
+
+def main() -> None:
+    """Console-script entry point, with expected errors printed rather than traced."""
+    try:
+        app()
+    except BqlError as exc:
+        console.print(f"[red]error:[/red] {exc}")
+        raise SystemExit(exc.exit_code) from exc
+
+
+if __name__ == "__main__":  # pragma: no cover
+    main()
