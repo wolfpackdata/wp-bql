@@ -7,6 +7,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **dbt project generation — design.** Specification for generating and running a real dbt
+  project from the four-layer blueprint, driven in-process from Python (dbt-core's
+  `dbtRunner`, keyless auth via ADC / service-account impersonation, no key files). Maps
+  `raw → staging → clean → analysis` onto dbt's `sources → staging → intermediate → marts`
+  and adds two planned commands, `bql dbt init` and `bql dbt build`. See
+  [docs/spec/05-dbt-project-generation.md](docs/spec/05-dbt-project-generation.md). No code
+  yet — this is the plan.
+
 ## [0.1.0] — 2026-07-21
 
 Initial scaffold. Stage one — provisioning environments in your own Google Cloud projects —

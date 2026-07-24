@@ -29,7 +29,11 @@ raw client data to a dashboard:
 
 The layering isn't arbitrary — it's the standard analytics-engineering split (dbt calls the
 middle two staging and marts). Keeping raw untouched is what lets you trace any number on a
-dashboard back to the file it came from.
+dashboard back to the file it came from. Because the four layers *are* the dbt convention
+under Wolfpack names, `bql` is growing the ability to **generate and run a real dbt project**
+bound to the environment it provisions — driven from Python, no keys, no separate toolchain.
+See [Roadmap](#roadmap--dbt-driven-transformation) and
+[docs/spec/05-dbt-project-generation.md](docs/spec/05-dbt-project-generation.md).
 
 ---
 
@@ -136,6 +140,35 @@ code.
 
 ---
 
+## Roadmap — dbt-driven transformation
+
+`bql` provisions the four **datasets** today; the SQL that moves data from `raw` to
+`analysis` is still hand-written. The next workstream closes that gap by generating a real,
+correctly-structured [dbt](https://docs.getdbt.com/) project — and running it — entirely from
+Python. Full design in
+[docs/spec/05-dbt-project-generation.md](docs/spec/05-dbt-project-generation.md).
+
+The blueprint layers map 1:1 onto dbt's canonical structure, so no new naming is invented:
+
+| Blueprint layer | dbt concept | Materialization |
+| --- | --- | --- |
+| `raw` | Sources (declarations only) | — |
+| `staging` | Staging models — 1:1 with each raw table, no joins | view |
+| `clean` | Intermediate models | view / ephemeral |
+| `analysis` | Marts — what Looker Studio reads | table |
+
+Two planned commands, both dry-by-default like the rest of the CLI:
+
+| Command | What it will do |
+| --- | --- |
+| `bql dbt init <slug>` | Generate a dbt project (folders, `dbt_project.yml`, a keyless `profiles.yml`, `sources` + 1:1 staging stubs introspected from the `raw` dataset) bound to a saved environment |
+| `bql dbt build <slug>` | Run the project via dbt-core's Python `dbtRunner` — compile-only by default, `--no-dry-run` to build models and tests for real |
+
+dbt is driven **in-process** (`dbtRunner`, not a shelled-out binary) behind a `bqlooker/dbt/`
+seam mirroring `gcp/`, shipped as an optional `dbt` extra, and authenticated with the same
+keyless posture as everything else — ADC for your own projects, service-account impersonation
+for client-owned ones. No key file is ever generated.
+
 ## Running a test instance
 
 `bql` keeps everything it owns — saved environments, generated documents, logs — under a
@@ -214,7 +247,8 @@ transcripts/       # the original recorded product description
 ## Background
 
 - [docs/spec/](docs/spec/) — the specification: product overview, environment blueprint,
-  the internal wizard, and the stage-two client onboarding flow.
+  the internal wizard, the stage-two client onboarding flow, and
+  [dbt project generation](docs/spec/05-dbt-project-generation.md).
 - [docs/research/](docs/research/) — what Python can and cannot do against Google Cloud, and
   the buy-vs-build landscape review.
 - [transcripts/](transcripts/) — the original recorded description this was all derived from.
