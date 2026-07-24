@@ -5,6 +5,16 @@ workstream tracked as tasks 8–12 on the [BQ-Looker Workflow R&D + Spec] projec
 specs referenced here — `01` product overview, `02` environment blueprint, `03` internal
 wizard, `04` client onboarding — define the surfaces this one extends.
 
+> **Depends on an open decision — do not treat this as settled.** [`01`](01-product-overview.md)
+> ("Two decisions that remain open") and [`02`](02-environment-blueprint.md) ("The open
+> question") deliberately do **not** decide (a) whether `bql` emits a transformation project at
+> all, or (b) the layer vocabulary. This spec assumes both resolve toward *"yes, generate a
+> dbt project."* If they don't, it doesn't apply. The mapping and command surface below are the
+> **recommended** shape pending Ry's ruling on the Notion open-questions task (7) — not a
+> committed design. A second, newer question this spec raises — **where dbt executes** in a
+> cloud-hosted, no-local-compute model — is called out under "Execution" below and is also
+> unresolved.
+
 ## Why this exists
 
 The [prior-art landscape](../research/prior-art-landscape.md) reaches an unambiguous verdict
@@ -50,6 +60,16 @@ Each generated dbt model's target dataset (its `schema`) is set per-layer via
 dataset, `clean` in `<slug>_clean`, and `analysis` in `<slug>_analysis` — reusing the exact
 dataset names the blueprint already reserved. `raw` is a *source*, never written by dbt.
 
+> **The `clean` ↔ `intermediate` fit is the soft spot, and [`02`](02-environment-blueprint.md)
+> already flags it.** Spec 02 describes `clean` as *"the conformed business model… everything
+> downstream reads from here"* — which is dbt **marts** semantics — while dbt `intermediate`
+> is explicitly *"not exposed in the production schema."* dbt has only three model layers
+> (staging/intermediate/marts) for `bql`'s two middle-plus-serving layers, so the four→dbt map
+> is not clean either way: `clean→intermediate, analysis→marts` (this table) makes `clean` an
+> exposed intermediate; the alternative `clean→marts, analysis→(BI/serving subfolder or metrics)`
+> keeps semantics but leaves `analysis` without a native dbt home. **This is part of the open
+> ruling (task 9), not a settled mapping — and it decides whether the dataset ids change.**
+
 ## Driving dbt from Python (task 8 — to verify, then build on)
 
 The intended mechanism, to be confirmed by the research task before the build task commits to
@@ -65,8 +85,14 @@ it:
 - **`dbt` stays behind a seam**, exactly like Google access lives behind `gcp/`. A new
   `bqlooker/dbt/` package isolates the import so the domain logic and its tests install and
   run without dbt present, mirroring the existing `gcp` extra pattern. A thin protocol
-  (`DbtRunner`) has a real implementation (wrapping `dbtRunner`) and an in-memory/parse-only
-  one for tests and `--offline`.
+  (`DbtRunner`) has a real implementation wrapping `dbtRunner` and a **no-op/spy** one for
+  tests (assert what would be invoked without running dbt).
+  > **Don't over-build the seam.** Unlike Google calls — which need credentials + network and
+  > *must* have an in-memory fake — dbt `parse`/`compile` is cheap, offline, and needs no
+  > BigQuery. Project *generation* is pure file output, tested with golden files, no runner at
+  > all. So a full "in-memory dbt that fakes compilation" is likely YAGNI: the dry path can run
+  > the *real* `dbt parse`, and tests can use a spy. Build the fake only if a concrete test
+  > actually needs it.
 
 ### Keyless auth — no `profiles.yml` secret ever touches disk with a key
 
@@ -84,6 +110,30 @@ enforces** (see spec 04 and the auth section of the capabilities research):
 
 `profiles.yml` is written **into the environment's data directory, not the repo**, and the
 generator refuses to emit any `keyfile:` field.
+
+### Execution & scheduling — unresolved (needs a ruling)
+
+The auth posture above quietly assumes dbt runs **on a human's machine** (ADC from
+`gcloud auth application-default login`). That collides with two things:
+
+- **The recorded product direction.** [`01`](01-product-overview.md) (v1 scope) and
+  [`02`](02-environment-blueprint.md) quote the transcript: *"that transformation will still
+  happen in Python, locally, because it's faster… and then I'll push tables to BigQuery."*
+  dbt is **in-warehouse SQL (ELT)**, which is a different architecture from local-Python-then-load.
+  Adopting dbt is therefore a **pivot away from the recorded first workflow**, not an extension
+  of it — and the transcript is the repo's source of truth. Ry should confirm the pivot
+  explicitly.
+- **The "fully cloud, no client local compute" direction** Ry raised. In a hosted, scheduled
+  model there is no laptop ADC: the runner (Cloud Run job, or Dataform executing inside
+  BigQuery) authenticates as its **own** service account / WIF, not a human's. Spec 05 does not
+  yet describe hosted execution, scheduling, or the cost guardrails (`maximum_bytes_billed`,
+  partition/incremental defaults, bytes/day quota) that a client-driven scheduled runner needs.
+
+**Open until ruled:** (1) does dbt run on the consultant's machine, on a hosted Cloud Run job,
+or is **Dataform-in-BigQuery** the better fit for the no-local-compute tier (same BQ compute,
+zero runner to host)? (2) what is the scheduling mechanism and the enforced efficiency
+defaults? These decide the auth model, the seam, and whether this stays "one transform emitter"
+(recommended: **pick one for v1** — dbt *or* Dataform — and defer the other; do not build both).
 
 ## New commands
 
