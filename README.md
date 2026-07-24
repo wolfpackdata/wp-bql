@@ -247,8 +247,9 @@ transcripts/       # the original recorded product description
 ## Background
 
 - [docs/spec/](docs/spec/) — the specification: product overview, environment blueprint,
-  the internal wizard, the stage-two client onboarding flow, and
-  [dbt project generation](docs/spec/05-dbt-project-generation.md).
+  the internal wizard, the stage-two client onboarding flow,
+  [dbt project generation](docs/spec/05-dbt-project-generation.md), and a future
+  [natural-language query layer](docs/spec/06-nl-query-layer.md) over the analysis layer.
 - [docs/research/](docs/research/) — what Python can and cannot do against Google Cloud, and
   the buy-vs-build landscape review.
 - [transcripts/](transcripts/) — the original recorded description this was all derived from.

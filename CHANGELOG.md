@@ -16,6 +16,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and adds two planned commands, `bql dbt init` and `bql dbt build`. See
   [docs/spec/05-dbt-project-generation.md](docs/spec/05-dbt-project-generation.md). No code
   yet — this is the plan.
+- **Natural-language query layer — exploratory design.** Future spec for a client-facing
+  assistant (a skill + a scoped, read-only BigQuery MCP tool) that answers plain-English
+  questions against the curated `analysis` layer, with the semantic catalog generated from
+  the dbt project and a per-client cost/read-only/isolation contract. See
+  [docs/spec/06-nl-query-layer.md](docs/spec/06-nl-query-layer.md). Exploratory — stage three.
 
 ## [0.1.0] — 2026-07-21
 
