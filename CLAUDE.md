@@ -5,6 +5,14 @@
 and labels. Resolve it from git (`gh repo view --json nameWithOwner`), never from the
 selected subfolder name.
 
+## Identity — who "me" is
+When Ry says **"me" / "I" / "assign to me" / "my"**, he means the human **Ryan** —
+`ryan@wolfstrategyllc.com` (Notion user id `255d872b-594c-8138-bcae-000259c16f42`).
+**Claude's own connected identity is `main@wolfstrategyllc.com`** (Notion user "Main",
+id `39cd872b-594c-817a-8412-00023f0d7dc8`) — Claude signs in and acts as `main@`, which is
+**never** "me." Any assignee, calendar invite, document ownership, task owner, or @-mention
+made on Ry's behalf must target `ryan@`, never `main@`.
+
 ## GitHub workflow
 This repo follows the Wolfpack GitHub SOP (the `github-gitflow` and `create-github-issue`
 skills + the [`wolfpackdata/wp-github-sop`](https://github.com/wolfpackdata/wp-github-sop)
