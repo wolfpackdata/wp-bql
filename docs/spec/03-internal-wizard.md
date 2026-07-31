@@ -53,7 +53,7 @@ the data directory for that command only.
 | `bql plan` | `<slug>` | `--offline`, `--data-dir` | Builds and prints the plan. Writes nothing. |
 | `bql apply` | `<slug>` | `--dry-run` / `--no-dry-run` (default `--dry-run`), `--skip-preflight`, `--offline`, `--data-dir` | Pre-flight, then plan, then — only with `--no-dry-run` — reconcile and regenerate documents. Exits 2 if pre-flight fails and `--skip-preflight` was not passed. |
 | `bql docs` | `<slug>` | `--data-dir` | Regenerates both documents from the saved environment. No cloud calls, so no `--offline` option exists. |
-| `bql looker` | `<slug>` | `--data-dir` | Prints the Looker Studio connection URL for the analysis layer. No cloud calls. |
+| `bql looker` | `<slug>` | `--data-dir` | Prints the Looker Studio connection URL for the blueprint's serving layer. No cloud calls. |
 
 `main()` catches `BqlError` and prints a clean one-line message rather than a traceback,
 exiting with the error's own code: 1 for configuration, blueprint and naming errors, 2 for
@@ -220,9 +220,11 @@ worth asking the consultant. It carries no internal references.
 
 **`internal-runbook.md`** — the Wolfpack-side record: environment slug, project, location,
 blueprint version, client, consultant account, created timestamp; per-layer purpose, retention,
-labels and grants; the working conventions (never edit raw by hand, transformation happens in
-local Python then loads, Looker Studio connects to analysis only); the routine commands; a
-troubleshooting table; and an open-items checklist.
+labels and grants; the working conventions (never edit the landing dataset by hand,
+transformation happens in local Python then loads, Looker Studio connects to the serving layer
+only); the routine commands; a troubleshooting table; and an open-items checklist. The landing
+and serving datasets are resolved from the blueprint rather than assembled by appending a
+suffix to the slug, so a runbook never names a dataset a custom blueprint does not create.
 
 ---
 
@@ -234,10 +236,16 @@ API is a URL format rather than a REST interface that requires a signed-in human
 The tool's job is therefore to get the operator to a pre-filled screen in one click, not to
 pretend it can create dashboards unattended, and the CLI says so on screen.
 
-`bql looker <slug>` resolves the environment's `analysis` layer and prints a
+`bql looker <slug>` resolves whichever layer the blueprint's `serving_layer` names — `marts`
+in the shipped `standard` blueprint — and prints a
 `https://lookerstudio.google.com/datasources/create` URL pre-filled with the BigQuery
 connector, the project, the dataset, a `YOUR_TABLE` placeholder and the billing project. If the
-blueprint has no layer keyed `analysis`, it says so and declines to guess.
+blueprint names no serving layer, it lists the available layers and declines to guess.
+
+The layer is named in the blueprint rather than assumed by the code. Resolving it by testing
+for a hardcoded key meant that renaming a layer — the documented customisation seam — silently
+broke the one command that depends on layer identity; a `serving_layer` that matches no layer
+now fails at blueprint load, not at use.
 
 [`looker.py`](../../src/bqlooker/looker.py) also implements `build_report_url`, which
 constructs a full Linking API URL cloning a template report with its BigQuery data sources

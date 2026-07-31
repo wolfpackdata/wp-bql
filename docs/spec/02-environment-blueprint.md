@@ -5,11 +5,12 @@
 A blueprint is the declarative description of what a standard analytics environment looks
 like: which dataset layers exist, what each is for, how long data lives in each, what labels
 they carry, and who gets access. The shipped `standard` blueprint defines four layers — raw,
-staging, clean, analysis — each a stage in the path from client-supplied source data to the
-tables Looker Studio reads. A blueprint says nothing about a specific project or client; that
-pairing happens when an environment is created. Blueprints are YAML, so "what happens when a
-new BigQuery project is onboarded" is answered by editing a file rather than editing code.
-One question about the layer vocabulary is deliberately left open at the end of this document.
+staging, intermediate, marts — each a stage in the path from client-supplied source data to
+the tables Looker Studio reads. The three transformation names are dbt's, adopted
+deliberately; the reasoning is recorded at the end of this document. A blueprint says nothing
+about a specific project or client; that pairing happens when an environment is created.
+Blueprints are YAML, so "what happens when a new BigQuery project is onboarded" is answered by
+editing a file rather than editing code.
 
 ---
 
@@ -28,9 +29,21 @@ was intended.
 | `version` | Integer, incremented when the blueprint's meaning changes. |
 | `description` | Prose shown by `bql blueprints` and in the wizard's opening panel. |
 | `default_location` | The BigQuery location proposed when nothing overrides it. |
-| `layers` | At least one. Each has a `key`, `title`, `purpose`, optional `default_table_expiration_days`, and optional `grants`. |
+| `serving_layer` | The layer BI tools connect to, named rather than assumed. Validated at load: a value that matches no layer key fails immediately. Optional — a blueprint that omits it makes `bql looker` decline to guess. |
+| `layers` | At least one. Each has a `key`, `title`, `purpose`, optional `alias`, optional `default_table_expiration_days`, and optional `grants`. |
 | `labels` | Applied to every dataset the blueprint produces. |
 | `grants` | Applied to every layer, on top of each layer's own grants. Duplicates collapse. |
+
+A layer's `alias` is the plain-language name for the same thing — `clean` for `intermediate`,
+`analysis` for `marts`. It is emitted as the `layer-alias` label so a console dataset list
+stays readable to someone who has never used dbt, and it is omitted where the two
+vocabularies agree rather than echoing the key back.
+
+`serving_layer` exists because the alternative was a magic string. `bql looker` previously
+resolved its target by testing `layer_key == "analysis"`, which meant that renaming a layer —
+the documented customisation seam — silently broke the one command that depends on layer
+identity. Naming the serving layer in the blueprint makes the dependency declared and
+checkable at load time rather than discovered at use time.
 
 A layer's `purpose` is written in audience-neutral language because it appears verbatim in
 both the internal runbook and the document the client reads. There is no separate
@@ -47,6 +60,10 @@ about what the environment contains.
 
 ## The four layers
 
+Three of the four names are dbt's; `raw` is not, because dbt has no raw layer. The
+transformation layers are `staging` → `intermediate` → `marts`, and each section below gives
+what belongs there, what must never happen there, and how long data lives.
+
 ### `<slug>_raw` — Raw landing
 
 **What belongs here.** The source data exactly as supplied by the client, loaded without
@@ -59,56 +76,77 @@ fixed in place. Raw is append-only and is the audit trail: it is what makes it p
 trace any number on a dashboard back to the file it came from. Nothing but the loader writes
 here, and nothing but staging reads from here.
 
+**Its relationship to dbt.** dbt has no raw *layer*. It declares **sources** — YAML
+declarations pointing at tables some other process already loaded — and it never creates
+them. `<slug>_raw` is exactly that landing target, which is why the tool creates it: this is
+the gap dbt leaves open by design. A dbt project layered on top would declare its sources
+against this dataset and own nothing in it.
+
 **Retention.** None. Tables persist until deleted deliberately. Expiring the audit trail
 would defeat its purpose.
 
 ### `<slug>_staging` — Staging
 
-**What belongs here.** Type-cast, deduplicated, renamed. One staging view or table per raw
-table, strictly one to one. This is where a timestamp stored as a string becomes a TIMESTAMP,
-where `cust_id_1` becomes `customer_id`, and where duplicate rows from an overlapping export
-are collapsed. It is also where data-quality problems surface, because it is the first place
-the data is asked to conform to a type.
+**What belongs here.** Type-cast, deduplicated, renamed. One staging view per raw table,
+strictly one to one. This is where a timestamp stored as a string becomes a TIMESTAMP, where
+`cust_id_1` becomes `customer_id`, and where duplicate rows from an overlapping export are
+collapsed. It is also where data-quality problems surface, because it is the first place the
+data is asked to conform to a type.
 
 **What must never happen here.** No joins across sources. No aggregation. No business logic.
 A staging model that joins two raw tables has silently become a modelling layer, and the
 one-to-one property that makes staging debuggable is gone.
 
-**Retention.** 90 days by default. Staging is derived and cheap to rebuild from raw, so
-letting it expire keeps storage from accumulating without limit. Change this in the blueprint
-when a client's rebuild cost makes it the wrong trade.
+**Model naming, if a dbt or Dataform project is layered on top.** `stg_<source>__<entity>s`
+— double underscore between source system and entity, plural entity, one subfolder per source
+system. This is dbt's convention and nothing here enforces it; it is recorded so that a
+project built against these datasets does not invent a third scheme.
 
-### `<slug>_clean` — Clean / modelled
+**Retention.** 90 days by default, with a caveat worth stating plainly: dbt materialises
+staging as **views**, which have no storage and for which a default table expiration is
+inert. The setting survives because nothing here forces that materialisation — if staging is
+landed as tables, it is derived and cheap to rebuild from raw, so it should expire.
 
-**What belongs here.** The conformed business model. Joined, deduplicated entities at an
-agreed grain with agreed names — the single definition of "a customer," "an order," "a
-session" that the rest of the project trusts. Everything downstream reads from here rather
-than from staging.
+### `<slug>_intermediate` — Intermediate (alias: `clean`)
 
-**What must never happen here.** No report-shaped tables. A table that exists to answer one
-question, or to feed one chart, belongs in analysis. Clean is where the shared definitions
-live; the moment it starts carrying question-specific aggregates, every dashboard becomes
-coupled to it and it stops being safe to change.
+**What belongs here.** Single-purpose stepping stones between staging and the finished
+tables: a regrain, a pivot, a fan-out, one complicated calculation isolated so it can be read
+and tested on its own rather than buried inside a large query.
 
-**Retention.** None. This is the layer with the most expensive logic in it.
+**What must never happen here.** Nothing outside the project reads from intermediate, and no
+dashboard points at it. It is scaffolding for the marts layer, not a published surface.
 
-### `<slug>_analysis` — Analysis / serving
+**This layer is frequently empty, and that is the expected state.** On a small engagement
+there is often nothing that needs isolating, and an empty `<slug>_intermediate` is not an
+unfinished step. If a blueprint copy drops the layer entirely, that is a legitimate
+customisation — but the dataset costs nothing empty, and having it there means the first
+complicated calculation has an obvious home instead of landing in marts.
 
-**What belongs here.** Curated, aggregated tables and views shaped for a specific question or
-dashboard. Wide, denormalized, pre-joined — whatever makes the chart fast and the field list
-comprehensible to someone who is not an engineer.
+**Retention.** None.
 
-**What must never happen here.** Nothing else reads from analysis. It is a leaf. A clean-layer
-model that reads from an analysis table has inverted the dependency and will break when
+### `<slug>_marts` — Marts (alias: `analysis`)
+
+**What belongs here.** The finished, business-ready output, and it carries two things that
+the previous `clean`/`analysis` split kept apart: the conformed entities at an agreed grain —
+the single definition of "a customer," "an order," "a session" that the rest of the project
+trusts — **and** the curated, wide, pre-joined shapes a particular dashboard needs.
+
+dbt subdivides marts by **business domain** (`marts/finance/`, `marts/marketing/`), not by
+"conformed versus report-shaped," and explicitly does not mandate `fct_`/`dim_` prefixes —
+that is community convention rather than the standard. Entities are named in plain English:
+`customers`, `orders`.
+
+**What must never happen here.** Nothing upstream reads from marts. It is a leaf. A staging
+or intermediate model that reads from a mart has inverted the dependency and will break when
 someone reshapes a dashboard.
 
 **Retention.** None.
 
-**This is the only layer Looker Studio connects to.** Pointing a dashboard at clean or staging
-couples the dashboard to a schema that is expected to churn, and the breakage surfaces as a
-broken chart in front of a client rather than as a failing build. `bql looker` resolves the
-analysis layer specifically and refuses to guess if a blueprint has no layer with that key —
-see [03-internal-wizard.md](03-internal-wizard.md).
+**This is the only layer Looker Studio connects to.** Pointing a dashboard at an upstream
+layer couples it to a schema that is expected to churn, and the breakage surfaces as a broken
+chart in front of a client rather than as a failing build. `bql looker` resolves whichever
+layer the blueprint's `serving_layer` names, and declines to guess when a blueprint names
+none — see [03-internal-wizard.md](03-internal-wizard.md).
 
 ---
 
@@ -145,8 +183,16 @@ attribution works when a project hosts more than one engagement.
 | `managed-by` | Blueprint (`standard.yaml`) | `bqlooker` |
 | `blueprint` | Blueprint | `standard` |
 | `environment` | The environment slug | `acme` |
-| `layer` | The layer key | `raw` |
+| `layer` | The layer key | `marts` |
+| `layer-alias` | The layer's plain-language alias, where it differs from the key | `analysis` |
 | `client` | The client name, if the environment has one | `acme-corp` |
+
+`layer-alias` carries the second vocabulary. The keys are dbt's, which is the point — they are
+standard, and standard is what an incoming analyst recognises — but `marts` and `intermediate`
+are not self-explanatory to someone who has never used dbt, and a client browsing their own
+project in the console is exactly that person. The alias is emitted only where the two
+vocabularies differ (`intermediate`→`clean`, `marts`→`analysis`); `raw` and `staging` carry no
+alias rather than echoing their own key back as noise on every dataset.
 
 Label values are normalized before validation: lowercased, with illegal characters replaced by
 hyphens and the result truncated to 63 characters. Keys must start with a lowercase letter and
@@ -170,8 +216,15 @@ overrides it.
 
 Only staging carries a default expiration in the shipped blueprint, at 90 days. The reasoning
 is that staging is the one layer that is both derived (rebuildable from raw) and voluminous
-(one object per source object, in full). Raw is the audit trail and must not expire; clean and
-analysis hold the expensive logic and the client-visible outputs.
+(one object per source object, in full). Raw is the audit trail and must not expire;
+intermediate and marts hold the expensive logic and the client-visible outputs.
+
+One consequence of the dbt alignment is worth stating so it does not look like an oversight:
+dbt materialises staging as **views**, and a view has no storage and no meaningful table
+expiration. Under a strict dbt build the 90-day setting is therefore inert. It is kept because
+nothing in `bql` forces that materialisation — the stated v1 workflow transforms in local
+Python and loads tables — and a materialised staging layer is precisely the case the setting
+is right for.
 
 ---
 
@@ -190,62 +243,82 @@ warehouse, and the wizard offers `US`, `EU`, and four single-region examples.
 
 ---
 
-## The open question: this vocabulary versus dbt's
+## The decision: dbt's vocabulary, dbt's names only
 
-**This is not resolved, and this document does not resolve it.** It is an open decision for
-the owner, tracked as an open question in Notion.
+**Resolved.** The layer vocabulary follows dbt's de-facto standard. The dataset ids changed
+from `raw`/`staging`/`clean`/`analysis` to `raw`/`staging`/`intermediate`/`marts`, and the
+plain-language names survive as the `layer-alias` label rather than as identifiers.
 
 The prior-art research
-([`prior-art-landscape.md` §2](../research/prior-art-landscape.md)) reaches a clear
-recommendation that the current implementation does not follow. Its finding, quoted: "There is
-an unambiguous de-facto standard: dbt's `staging/` → `intermediate/` → `marts/`... Map your
-four names onto the standard and **generate a real dbt project**; a bespoke scheme forfeits
-dbt's tests, docs, lineage, packages and hiring pool for nothing." Google's own Dataform
-repository best practices prescribe the same shape — declarations, staging, intermediate,
-outputs — so this is not a single vendor's convention.
+([`prior-art-landscape.md` §2](../research/prior-art-landscape.md)) put the case plainly:
+"There is an unambiguous de-facto standard: dbt's `staging/` → `intermediate/` → `marts/`...
+Map your four names onto the standard; a bespoke scheme forfeits dbt's tests, docs, lineage,
+packages and hiring pool for nothing." Google's own Dataform repository best practices
+prescribe the same shape — declarations, staging, intermediate, outputs — so this is not one
+vendor's house style.
+
+### Why it was decided now
+
+Dataset ids cannot be renamed in BigQuery. Recovering from the wrong choice means creating new
+datasets and running copy jobs, which additionally require co-location. At the time of the
+decision no environment had been provisioned, so the migration cost was zero; it becomes real
+the moment the first environment exists. A vocabulary question with a rising, irreversible
+cost is not a question to leave open.
 
 ### The mapping between the two vocabularies
 
 | dbt / Dataform | `bql` layer | Fit |
 | --- | --- | --- |
-| Sources (`__sources.yml` declarations) | `raw` | **Not equivalent.** dbt sources are *declarations* pointing at tables that already exist; they are not a model layer and dbt does not create them. `raw` is a real dataset that the tool creates and the loader writes to. The two coincide in practice — a dbt project's sources would point at `<slug>_raw` — but they are different kinds of thing. |
-| `staging/` | `staging` | **Close to exact.** One model per source table, strictly one to one, renaming and casting only, no joins, materialized as views. dbt's convention adds a naming rule this spec does not: `stg_[source]__[entity]s.sql`, with a subfolder per source system. |
-| `intermediate/` | `clean` | **Same role, different emphasis.** dbt's intermediate layer is explicitly a set of single-purpose steps — regrain, pivot, fan out, isolate complex logic — and is not exposed in the production schema. `clean` is described as the conformed business model, which is a slightly more finished thing. |
-| `marts/` | `analysis` | **Close.** Business-conformed outputs. Note that dbt's official guide names marts by entity in plain English (`customers.sql`, `orders.sql`) and **does not** mandate `fct_`/`dim_` prefixes — that is community convention, not the standard. |
-| bronze / silver / gold (medallion) | raw / staging+clean / analysis | **Loose only.** Strict "bronze" means raw-as-loaded, whereas dbt staging already renames and casts. Do not treat medallion terms as synonyms. |
+| Sources (`__sources.yml` declarations) | `raw` | **Not equivalent, and kept anyway.** dbt sources are *declarations* pointing at tables that already exist; they are not a model layer and dbt does not create them. `<slug>_raw` is the real dataset those declarations would point at. The tool creates it precisely because dbt will not. |
+| `staging/` | `staging` | **Exact.** One model per source table, strictly one to one, renaming and casting only, no joins, materialised as views. dbt adds a model-naming rule recorded above: `stg_<source>__<entity>s`, one subfolder per source system. |
+| `intermediate/` | `intermediate` (was `clean`) | **Renamed and redefined.** The old `clean` was described as the conformed business model that everything downstream reads from — which is dbt's *marts*, not its intermediate. dbt's intermediate is single-purpose stepping stones, frequently ephemeral, not exposed. So the definition moved up and the layer became a genuinely new, often-empty one. |
+| `marts/` | `marts` (was `analysis`) | **Renamed, and it absorbed `clean`'s definition.** Business-conformed outputs *and* the report-shaped tables the old `analysis` layer held. dbt subdivides marts by business domain, not by conformed-versus-report-shaped, and names entities in plain English (`customers`, `orders`) without mandating `fct_`/`dim_` prefixes. |
+| bronze / silver / gold (medallion) | raw / staging+intermediate / marts | **Loose only.** Strict "bronze" means raw-as-loaded, whereas dbt staging already renames and casts. Do not treat medallion terms as synonyms. |
 
-### The tradeoff
+### The two findings that settled it
 
-**Arguments for adopting dbt's vocabulary and generating a dbt project.** The layering is
-already the standard, so a new analyst or a subcontractor recognizes the structure without a
-briefing. Generating a real dbt project brings tests, generated docs, lineage graphs, and the
-package ecosystem for free — none of which a bespoke scheme gets. It is also a genuine
-scaffolding gap: `dbt init` does *not* create the staging/intermediate/marts folders, and
-`dbt-codegen` prints SQL to the terminal for copy-paste rather than writing files, so
-"introspect the client's raw tables and write a correctly-structured dbt project to disk" is
-unserved by first-party tooling. And a client who later hires an in-house analytics engineer
-inherits something standard rather than something proprietary.
+**`clean` was never `intermediate`.** An earlier draft of this document called them "the same
+role, different emphasis," which was too generous and would have produced a mislabelled layer.
+Reading the two definitions side by side — "the conformed business model everything downstream
+reads from" against "single-purpose steps not exposed in the production schema" — shows that
+`clean` was marts. Adopting the vocabulary honestly therefore meant moving a definition, not
+renaming a key, and accepting that the new `intermediate` layer is frequently empty.
 
-**Arguments for keeping raw / staging / clean / analysis.** The four names are the ones in the
-recorded product description, and they are self-explanatory to a client reading the generated
-authorization document — "clean" and "analysis" need no gloss, where "intermediate" and
-"marts" do. The layers here are *datasets*, not model folders: dbt's names describe directory
-structure in a repository, and mapping them onto BigQuery dataset ids is a choice, not an
-inheritance. Adopting dbt fully also means taking on a dependency, a `profiles.yml`, and a
-second toolchain the client may not want, in a product whose stated first workflow is
-transformation in local Python with loads to BigQuery — which is not a dbt shape at all.
-Finally, the two are not mutually exclusive: the research itself suggests exposing both
-vocabularies as labels over one generated structure.
+**`analysis` collided with dbt outright.** dbt reserves an `analyses/` directory
+(`analysis-paths` in `dbt_project.yml`) for SQL that is compiled but never materialised into
+the warehouse. A `<slug>_analysis` dataset sitting beside a dbt project would mean two
+unrelated things by the same name. This alone justified the rename independently of the rest.
 
-**What a decision would need to settle.** Whether the dataset ids themselves change; whether
-`bql` gains a dbt-project emitter and, if so, whether it is the primary artifact or an
-optional one; whether Dataform is offered as a second emitter for BigQuery-only clients with
-no appetite for a Python toolchain; and how the generated client documentation describes the
-layers under either scheme.
+### What was given up, and what mitigates it
 
-**Until it is decided, the implementation stands as documented above.** The layer keys are a
-blueprint field, so a change of vocabulary is a YAML edit plus a migration decision for
-already-provisioned environments — not a rewrite.
+The strongest argument for the old names was client readability: `clean` and `analysis` need
+no gloss in the generated authorization document, where `intermediate` and `marts` do. Three
+things carry that load instead — each layer's `title` is written in plain language ("Marts
+(finished tables)"), the `purpose` prose that renders verbatim into the client document is
+kept free of jargon, and the `layer-alias` label preserves the old vocabulary on the datasets
+themselves. The client document also gained a "Stage" column so the plain-language name sits
+beside every dataset id.
+
+### Still open: whether to emit a transformation project
+
+Adopting the **names** is separable from adopting the **toolchain**, and only the names were
+adopted. Nothing in `bql` generates a dbt or Dataform project.
+
+That remains a real opportunity — `dbt init` does not create the staging/intermediate/marts
+folders, and `dbt-codegen` prints SQL to the terminal for copy-paste rather than writing
+files, so "introspect the raw tables and write a correctly-structured project to disk" is
+unserved by first-party tooling. It is also a real cost: a toolchain dependency, a
+`profiles.yml`, and a second system a client may not want, in a product whose stated v1
+workflow is transformation in local Python with loads to BigQuery. Deferred deliberately, and
+tracked in [01-product-overview.md](01-product-overview.md).
+
+### Migrating an environment provisioned under the old names
+
+No environment existed when this landed, so nothing needed migrating. If one turns up:
+BigQuery cannot rename a dataset, so the path is to create the new datasets, copy tables
+across (source and destination must be co-located), repoint Looker Studio data sources by
+hand, and delete the old datasets manually. `bql` will not do the last step — additive-only
+reconciliation forbids it from deleting a dataset, including one it created.
 
 ---
 

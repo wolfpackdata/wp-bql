@@ -29,7 +29,12 @@ def test_apply_creates_the_datasets(
     gateway: InMemoryBigQueryGateway, environment: Environment, standard_blueprint: Blueprint
 ) -> None:
     apply_plan(gateway, build_plan(gateway, environment, standard_blueprint), dry_run=False)
-    assert gateway.list_datasets() == ["acme_analysis", "acme_clean", "acme_raw", "acme_staging"]
+    assert gateway.list_datasets() == [
+        "acme_intermediate",
+        "acme_marts",
+        "acme_raw",
+        "acme_staging",
+    ]
 
 
 def test_apply_is_idempotent(

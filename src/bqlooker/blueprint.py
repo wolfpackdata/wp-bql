@@ -16,7 +16,14 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from .errors import BlueprintError
 from .naming import validate_slug
@@ -46,13 +53,21 @@ class AccessGrant(BaseModel):
 
 
 class Layer(BaseModel):
-    """One dataset layer — a stage in the raw → analysis pipeline."""
+    """One dataset layer — a stage in the raw → marts pipeline."""
 
     model_config = ConfigDict(extra="forbid")
 
     key: str = Field(min_length=1, description="Slug appended to the environment prefix.")
     title: str = Field(min_length=1)
     purpose: str = Field(min_length=1, description="What belongs here, in one sentence.")
+    alias: str = Field(
+        default="",
+        description=(
+            "Plain-language name for the same layer, emitted as the 'layer-alias' label. "
+            "The keys follow dbt's vocabulary, which is standard but not self-explanatory; "
+            "the alias keeps a list of datasets readable to someone who has never used dbt."
+        ),
+    )
     default_table_expiration_days: int | None = Field(default=None, ge=1)
     grants: list[AccessGrant] = Field(default_factory=list)
 
@@ -60,6 +75,11 @@ class Layer(BaseModel):
     @classmethod
     def _key_is_a_slug(cls, value: str) -> str:
         return validate_slug(value)
+
+    @field_validator("alias")
+    @classmethod
+    def _alias_is_a_slug_when_set(cls, value: str) -> str:
+        return validate_slug(value) if value else value
 
 
 class Blueprint(BaseModel):
@@ -71,6 +91,13 @@ class Blueprint(BaseModel):
     version: int = Field(default=1, ge=1)
     description: str = ""
     default_location: str = "US"
+    serving_layer: str = Field(
+        default="",
+        description=(
+            "The layer BI tools connect to. Named here rather than assumed by the code, so "
+            "renaming layers — the documented customisation seam — does not break `bql looker`."
+        ),
+    )
     layers: Annotated[list[Layer], Field(min_length=1)]
     labels: dict[str, str] = Field(default_factory=dict)
     grants: list[AccessGrant] = Field(
@@ -92,6 +119,27 @@ class Blueprint(BaseModel):
                 raise ValueError(f"duplicate layer key {layer.key!r}")
             seen.add(layer.key)
         return value
+
+    @model_validator(mode="after")
+    def _serving_layer_names_a_real_layer(self) -> Blueprint:
+        """A `serving_layer` pointing at nothing is a typo that would only surface at
+        `bql looker` time, long after the datasets exist. Fail at load instead."""
+        if self.serving_layer and self.serving_layer not in {layer.key for layer in self.layers}:
+            known = ", ".join(layer.key for layer in self.layers)
+            raise ValueError(
+                f"serving_layer {self.serving_layer!r} is not one of this blueprint's "
+                f"layers: {known}"
+            )
+        return self
+
+    def serving_layer_or_none(self) -> Layer | None:
+        """The layer BI tools connect to, or ``None`` if the blueprint declares none.
+
+        Returning ``None`` rather than guessing is deliberate: pointing a dashboard at the
+        wrong layer couples it to a schema expected to churn, and the breakage surfaces as a
+        broken chart in front of a client.
+        """
+        return self.layer(self.serving_layer) if self.serving_layer else None
 
     def layer(self, key: str) -> Layer:
         """Look up a single layer by key."""

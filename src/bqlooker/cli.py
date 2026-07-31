@@ -284,7 +284,7 @@ def docs(slug: str, data_dir: DataDirOption = None) -> None:
 
 @app.command()
 def looker(slug: str, data_dir: DataDirOption = None) -> None:
-    """Print Looker Studio links for this environment's analysis layer.
+    """Print Looker Studio links for this environment's serving layer.
 
     Looker Studio has no report-creation API, so the useful thing a tool can do is hand you
     a pre-filled 'create data source' URL rather than pretend it can build the dashboard.
@@ -293,17 +293,21 @@ def looker(slug: str, data_dir: DataDirOption = None) -> None:
     environment = Environment.load(settings, slug)
     blueprint = environment.load_blueprint()
 
-    analysis = [
-        spec for spec in environment.desired_datasets(blueprint) if spec.layer_key == "analysis"
-    ]
-    if not analysis:
+    serving = blueprint.serving_layer_or_none()
+    if serving is None:
+        known = ", ".join(layer.key for layer in blueprint.layers)
         console.print(
-            "[yellow]This blueprint has no 'analysis' layer.[/yellow] "
-            "Connect Looker Studio to whichever layer serves your dashboards."
+            f"[yellow]Blueprint {blueprint.name!r} declares no serving layer.[/yellow] "
+            f"Set [cyan]serving_layer[/cyan] in the blueprint to one of: {known} — "
+            "guessing would risk pointing a dashboard at a schema that is expected to churn."
         )
         return
 
-    dataset = analysis[0].dataset_id
+    dataset = next(
+        spec.dataset_id
+        for spec in environment.desired_datasets(blueprint)
+        if spec.layer_key == serving.key
+    )
     console.print(
         Panel(
             f"Connect Looker Studio to [cyan]{environment.project_id}.{dataset}[/cyan]\n\n"

@@ -86,10 +86,63 @@ def test_an_unknown_environment_exits_cleanly_without_a_traceback(tmp_path: Path
     assert "Traceback" not in result.output
 
 
-def test_looker_prints_a_link_to_the_analysis_layer(seeded: Path) -> None:
+def test_looker_prints_a_link_to_the_serving_layer(seeded: Path) -> None:
     result = runner.invoke(app, ["looker", "acme", "--data-dir", str(seeded)])
     assert result.exit_code == 0
-    assert "lookerstudio.google.com" in result.output.replace("\n", "")
+    output = result.output.replace("\n", "")
+    assert "lookerstudio.google.com" in output
+    assert "acme_marts" in output
+
+
+def test_looker_follows_a_custom_blueprints_renamed_serving_layer(
+    seeded: Path, tmp_path: Path
+) -> None:
+    # Renaming layers is the documented customisation seam. `bql looker` used to resolve its
+    # target with a hardcoded "analysis" layer key, so any renamed blueprint silently lost it.
+    custom = tmp_path / "custom.yaml"
+    custom.write_text(
+        "name: custom\n"
+        "serving_layer: reporting\n"
+        "layers:\n"
+        "  - {key: landing, title: Landing, purpose: As supplied.}\n"
+        "  - {key: reporting, title: Reporting, purpose: What dashboards read.}\n",
+        encoding="utf-8",
+    )
+    Environment(
+        slug="custom",
+        display_name="Custom",
+        project_id="custom-analytics-1",
+        blueprint_name="custom",
+        blueprint_source=str(custom),
+    ).save(Settings(data_dir=seeded))
+
+    result = runner.invoke(app, ["looker", "custom", "--data-dir", str(seeded)])
+    assert result.exit_code == 0
+    assert "custom_reporting" in result.output.replace("\n", "")
+
+
+def test_looker_refuses_to_guess_when_no_serving_layer_is_declared(
+    seeded: Path, tmp_path: Path
+) -> None:
+    # Guessing risks pointing a dashboard at a schema expected to churn; the breakage would
+    # surface as a broken chart in front of a client.
+    custom = tmp_path / "unserved.yaml"
+    custom.write_text(
+        "name: unserved\nlayers:\n  - {key: landing, title: Landing, purpose: As supplied.}\n",
+        encoding="utf-8",
+    )
+    Environment(
+        slug="unserved",
+        display_name="Unserved",
+        project_id="unserved-analytics-1",
+        blueprint_name="unserved",
+        blueprint_source=str(custom),
+    ).save(Settings(data_dir=seeded))
+
+    result = runner.invoke(app, ["looker", "unserved", "--data-dir", str(seeded)])
+    assert result.exit_code == 0
+    assert "serving_layer" in result.output.replace("\n", "")
+    assert "lookerstudio.google.com" not in result.output.replace("\n", "")
 
 
 def test_forcing_utf8_output_survives_a_stream_that_cannot_reconfigure(

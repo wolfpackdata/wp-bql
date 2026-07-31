@@ -28,12 +28,21 @@
 
 ## Working conventions
 
-- **Never edit `{{ env.slug }}_raw` by hand.** It is the audit trail. If raw data is wrong,
-  reload it; do not patch it.
+{% if landing_dataset -%}
+- **Never edit `{{ landing_dataset.dataset_id }}` by hand.** It is the audit trail. If raw
+  data is wrong, reload it; do not patch it.
+{% endif -%}
 - **Transformation happens in Python locally**, then loads to BigQuery. Moving to
   server-side processing is a later step, not a v1 requirement.
-- **Looker Studio connects to `{{ env.slug }}_analysis` only.** Pointing a dashboard at the
-  clean or staging layer couples the dashboard to a schema that is expected to churn.
+{% if serving_dataset -%}
+- **Looker Studio connects to `{{ serving_dataset.dataset_id }}` only.** Pointing a dashboard
+  at an upstream layer couples it to a schema that is expected to churn.
+{% else -%}
+- **This blueprint declares no serving layer.** Set `serving_layer` in the blueprint before
+  connecting Looker Studio, so the target is recorded rather than chosen ad hoc.
+{% endif -%}
+- **Layer names follow dbt's vocabulary** (staging → intermediate → marts). `intermediate`
+  being empty is the expected state on a small engagement, not an unfinished step.
 
 ## Routine commands
 
@@ -62,5 +71,7 @@ bql docs {{ env.slug }}
 ## Open items
 
 - [ ] Confirm the monthly cost estimate at the client's actual data volume
-- [ ] Connect Looker Studio to `{{ env.slug }}_analysis` and save the report template
+{% if serving_dataset -%}
+- [ ] Connect Looker Studio to `{{ serving_dataset.dataset_id }}` and save the report template
+{% endif -%}
 - [ ] Decide whether this environment needs scheduled loads or stays manual for now

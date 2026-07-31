@@ -24,7 +24,8 @@ link doesn't resolve, warn Ry it's dead, then search the Notion teamspace for th
 
 ## What this repo is
 The **BigQuery-Looker Analytics Workflow** — a Python application that provisions a
-standardized, layered BigQuery analytics environment (raw → staging → clean → analysis)
+standardized, layered BigQuery analytics environment (raw → staging → intermediate → marts,
+following dbt's standard vocabulary)
 for a client-analysis project, grants the consultant the access they need, and stands up
 the Looker Studio connection on top of it. Stage one is the internal path: a wizard that
 sprouts a new environment inside Ry's own Google Workspace/BigQuery. Stage two (later) is

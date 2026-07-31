@@ -25,14 +25,19 @@ for you:
 Your consultant will create {{ datasets | length }} datasets in your project. A *dataset* is
 just a folder for tables. Each one holds a different stage of the work:
 
-| Dataset | What lives here |
-| --- | --- |
+| Dataset | Stage | What lives here |
+| --- | --- | --- |
 {% for dataset in datasets -%}
-| `{{ dataset.dataset_id }}` | {{ dataset.description | replace('\n', ' ') }} |
+| `{{ dataset.dataset_id }}` | {{ blueprint.layer(dataset.layer_key).title }} | {{ dataset.description | replace('\n', ' ') }} |
 {% endfor %}
 
-Keeping the stages separate is what makes the work auditable: the raw layer is never edited,
-so any number in a final dashboard can be traced back to the file you originally provided.
+Keeping the stages separate is what makes the work auditable: {% if landing_dataset %}`{{ landing_dataset.dataset_id }}`, the
+first stage, is never edited{% else %}the first stage is never edited{% endif %}, so any number in a final dashboard can be traced
+back to the file you originally provided.
+
+The stage names follow the standard convention used across the data industry, so if you ever
+bring this work in-house or hand it to someone else, they will recognise the structure
+immediately rather than having to learn one consultant's private scheme.
 
 ---
 

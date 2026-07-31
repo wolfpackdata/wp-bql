@@ -19,7 +19,47 @@ layers:
 def test_the_standard_blueprint_ships_and_loads() -> None:
     assert "standard" in list_builtin_blueprints()
     blueprint = load_blueprint("standard")
-    assert [layer.key for layer in blueprint.layers] == ["raw", "staging", "clean", "analysis"]
+    assert [layer.key for layer in blueprint.layers] == [
+        "raw",
+        "staging",
+        "intermediate",
+        "marts",
+    ]
+
+
+def test_the_standard_blueprint_avoids_dbts_reserved_analysis_name() -> None:
+    # dbt reserves an `analyses/` directory for SQL that is compiled but never materialised.
+    # A dataset called `<slug>_analysis` beside a dbt project means two unrelated things.
+    blueprint = load_blueprint("standard")
+    assert "analysis" not in {layer.key for layer in blueprint.layers}
+
+
+def test_the_standard_blueprint_names_its_serving_layer() -> None:
+    blueprint = load_blueprint("standard")
+    assert blueprint.serving_layer == "marts"
+    serving = blueprint.serving_layer_or_none()
+    assert serving is not None
+    assert serving.key == "marts"
+
+
+def test_layers_carry_a_plain_language_alias_where_the_vocabulary_differs() -> None:
+    blueprint = load_blueprint("standard")
+    aliases = {layer.key: layer.alias for layer in blueprint.layers}
+    assert aliases == {"raw": "", "staging": "", "intermediate": "clean", "marts": "analysis"}
+
+
+def test_a_serving_layer_naming_no_real_layer_fails_at_load(tmp_path: Path) -> None:
+    # Otherwise the typo only surfaces at `bql looker` time, long after the datasets exist.
+    source = tmp_path / "bad-serving.yaml"
+    source.write_text(MINIMAL + "\nserving_layer: marts\n", encoding="utf-8")
+    with pytest.raises(BlueprintError, match="serving_layer"):
+        load_blueprint(source)
+
+
+def test_a_blueprint_may_decline_to_name_a_serving_layer(tmp_path: Path) -> None:
+    source = tmp_path / "no-serving.yaml"
+    source.write_text(MINIMAL, encoding="utf-8")
+    assert load_blueprint(source).serving_layer_or_none() is None
 
 
 def test_standard_blueprint_ships_with_no_hardcoded_grants() -> None:
@@ -106,5 +146,5 @@ def test_grants_merge_blueprint_wide_and_layer_specific_without_duplicating() ->
 
 def test_layer_lookup_names_the_known_layers_when_it_fails() -> None:
     blueprint = load_blueprint("standard")
-    with pytest.raises(BlueprintError, match="analysis"):
+    with pytest.raises(BlueprintError, match="marts"):
         blueprint.layer("nope")
