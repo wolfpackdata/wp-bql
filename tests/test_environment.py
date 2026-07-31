@@ -12,7 +12,7 @@ def test_desired_datasets_are_prefixed_by_the_slug(
     environment: Environment, standard_blueprint: Blueprint
 ) -> None:
     ids = [spec.dataset_id for spec in environment.desired_datasets(standard_blueprint)]
-    assert ids == ["acme_raw", "acme_staging", "acme_clean", "acme_analysis"]
+    assert ids == ["acme_raw", "acme_staging", "acme_intermediate", "acme_marts"]
 
 
 def test_labels_carry_environment_layer_and_client(
@@ -23,6 +23,19 @@ def test_labels_carry_environment_layer_and_client(
     assert raw.labels["layer"] == "raw"
     assert raw.labels["client"] == "acme-corp"
     assert raw.labels["managed-by"] == "bqlooker"
+
+
+def test_the_plain_language_alias_is_labelled_where_the_vocabulary_differs(
+    environment: Environment, standard_blueprint: Blueprint
+) -> None:
+    # The keys are dbt's, which are standard but not self-explanatory. The alias label keeps
+    # a console dataset list readable to someone who has never used dbt.
+    by_layer = {spec.layer_key: spec for spec in environment.desired_datasets(standard_blueprint)}
+    assert by_layer["marts"].labels["layer-alias"] == "analysis"
+    assert by_layer["intermediate"].labels["layer-alias"] == "clean"
+    # ...and is absent where the two vocabularies agree, rather than echoing the key.
+    assert "layer-alias" not in by_layer["raw"].labels
+    assert "layer-alias" not in by_layer["staging"].labels
 
 
 def test_client_label_is_omitted_for_an_internal_environment(

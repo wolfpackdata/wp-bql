@@ -3,13 +3,31 @@
 # Four dataset layers, each a stage in the path from client-supplied raw data to the
 # tables and views Looker Studio actually reads. Copy this file, edit it, and pass
 # `--blueprint ./my-blueprint.yaml` to customise what a new environment gets.
+#
+# The layer names follow dbt's de-facto standard — staging, intermediate, marts — which
+# Google's own Dataform best practices also prescribe. Two consequences worth knowing:
+#
+#   * `raw` is not a dbt layer at all. dbt declares *sources* against tables some other
+#     process already loaded; this is that landing dataset. dbt never creates it, which is
+#     exactly why the tool does.
+#   * `analysis` is deliberately NOT used as a layer name. dbt reserves an `analyses/`
+#     directory for SQL that is compiled but never materialised, so a dataset by that name
+#     sitting beside a dbt project would mean two unrelated things.
+#
+# Each layer carries an optional `alias` — the plain-language name for the same thing —
+# emitted as the `layer-alias` label so a list of datasets stays readable to someone who
+# has never used dbt.
 
 name: standard
-version: 1
+version: 2
 description: >-
-  Wolfpack's default four-layer analytics environment: raw landing, staging, a modelled
-  clean layer, and a curated analysis layer that Looker Studio reads from.
+  Wolfpack's default four-layer analytics environment, in dbt's standard vocabulary: a raw
+  landing dataset, staging, intermediate, and the marts layer Looker Studio reads from.
 default_location: US
+
+# Which layer BI tools connect to. `bql looker` resolves this rather than assuming a name,
+# so a blueprint that renames its layers keeps working. Must name one of the layers below.
+serving_layer: marts
 
 labels:
   managed-by: bqlooker
@@ -19,7 +37,8 @@ layers:
   - key: raw
     title: Raw landing
     # Purposes are written in audience-neutral language because they appear verbatim in
-    # both the internal runbook and the document the client reads.
+    # both the internal runbook and the document the client reads. Keep jargon out of them:
+    # "marts" and "intermediate" mean nothing to the person being asked to authorise this.
     purpose: >-
       The source data exactly as supplied, loaded without transformation. Append-only and
       never edited by hand, so any downstream result can be traced back to its source.
@@ -28,22 +47,29 @@ layers:
   - key: staging
     title: Staging
     purpose: >-
-      Type-cast, deduplicated, renamed. One staging view or table per raw table, with no
-      joins across sources yet. This is where data-quality problems surface.
+      Type-cast, deduplicated, renamed. One staging view per raw table, strictly one to one,
+      with no joins across sources yet. This is where data-quality problems surface.
+    # dbt materialises staging as views, which have no storage and for which a default table
+    # expiration is inert. It is set anyway because nothing here forces that materialisation:
+    # if you do land staging as tables, they are cheap to rebuild from raw and should expire.
     default_table_expiration_days: 90
 
-  - key: clean
-    title: Clean / modelled
+  - key: intermediate
+    alias: clean
+    title: Intermediate
     purpose: >-
-      The conformed business model — joined, deduplicated entities with agreed grain and
-      naming. Everything downstream reads from here rather than from staging.
+      Working steps between staging and the finished tables, where one complicated
+      calculation is broken into readable pieces instead of being buried in a single large
+      query. Frequently empty on smaller projects — that is the expected state, not a gap.
     default_table_expiration_days: null
 
-  - key: analysis
-    title: Analysis / serving
+  - key: marts
+    alias: analysis
+    title: Marts (finished tables)
     purpose: >-
-      Curated, aggregated tables and views shaped for a specific question or dashboard.
-      This is the only layer Looker Studio should connect to.
+      The finished, business-ready tables and views: conformed entities at an agreed grain,
+      plus the curated shapes a particular dashboard needs. This is the only layer that
+      dashboards should connect to.
     default_table_expiration_days: null
 
 # Grants applied to every layer. The default set is empty on purpose: this file is

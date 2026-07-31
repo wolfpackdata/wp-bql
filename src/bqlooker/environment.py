@@ -101,6 +101,13 @@ class Environment(BaseModel):
                     **blueprint.labels,
                     "environment": normalize_label_value(self.slug),
                     "layer": normalize_label_value(layer.key),
+                    # Only where the two vocabularies differ. A `layer-alias` echoing the
+                    # key would be noise on every dataset for no added meaning.
+                    **(
+                        {"layer-alias": normalize_label_value(layer.alias)}
+                        if layer.alias and layer.alias != layer.key
+                        else {}
+                    ),
                     **(
                         {"client": normalize_label_value(self.client_name)}
                         if self.client_name

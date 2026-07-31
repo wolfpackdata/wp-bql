@@ -3,7 +3,7 @@
 ## In one paragraph
 
 `bql` is a Python command-line application that provisions a standardized, layered BigQuery
-analytics environment — raw, staging, clean, analysis — inside a Google Cloud project, grants
+analytics environment — raw, staging, intermediate, marts — inside a Google Cloud project, grants
 the consultant the access they need, generates the paperwork that explains that access to the
 data's owner, and hands off to Looker Studio for the dashboard. It exists because setting up
 a client-analysis warehouse by hand is forty minutes of clicking through the Cloud Console
@@ -140,19 +140,19 @@ pre-filled Looker Studio connection URL; an isolated test instance.
 | D10 | **Pre-flight checks are a first-class command, not an afterthought** | Every permission gap fails at *runtime* with a 403, and a half-provisioned environment is worse than none. The capability research recommends probing `testIamPermissions` up front for exactly this reason. `bql doctor` checks names, labels, grants, permissions and location collisions before anything is written. | [`preflight.py`](../../src/bqlooker/preflight.py) |
 | D11 | **Emit a Looker Studio URL; do not pretend to build dashboards** | Looker Studio has no report-creation API. The Linking API is a URL format, not a REST interface, and requires a signed-in human in a browser. Both research documents confirm this independently. The tool's job is to get the operator to a pre-filled screen in one click. | [`looker.py`](../../src/bqlooker/looker.py) |
 | D12 | **The client document is generated, not written per engagement** | The recording asks for "standardized generic documentation for sending to a client, so they can authorize BigQuery and set it up." Generating it from the same environment definition that drives the provisioning means the document can never describe a different environment from the one that exists. Templates render with `StrictUndefined`, so an unfilled placeholder fails the render rather than shipping a blank to a client. | [`docgen.py`](../../src/bqlooker/docgen.py) |
+| D13 | **dbt's layer vocabulary — its names, not its toolchain** | The layers are `raw` → `staging` → `intermediate` → `marts`. dbt's naming is the de-facto standard and Google's Dataform best practices prescribe the same shape, so an incoming analyst recognises the structure without a briefing. Two specifics forced the change beyond a rename: the old `clean` layer was defined as the conformed business model everything reads from, which is dbt's *marts* rather than its intermediate; and `analysis` collided with dbt's reserved `analyses/` directory for compiled-but-never-materialised SQL. Decided while nothing was provisioned, because BigQuery cannot rename a dataset and the cost only rises. The plain-language names survive as the `layer-alias` label. The **toolchain** was deliberately not adopted — see the open decision below. | [`templates/blueprints/standard.yaml`](../../src/bqlooker/templates/blueprints/standard.yaml), [02-environment-blueprint.md](02-environment-blueprint.md) |
+| D14 | **The serving layer is named in the blueprint, not assumed by the code** | `bql looker` used to resolve its target by testing `layer_key == "analysis"`. Since renaming layers is the documented customisation seam, any custom blueprint silently lost the one command that depends on layer identity. A `serving_layer` field makes the dependency declared, and validating it at load turns a typo into a load-time error instead of a surprise long after the datasets exist. | `serving_layer` in [`blueprint.py`](../../src/bqlooker/blueprint.py), [`cli.py`](../../src/bqlooker/cli.py) |
 
-### Two decisions that remain open
+### The decision that remains open
 
-**The layer vocabulary.** The blueprint uses raw → staging → clean → analysis. The prior-art
-research recommends adopting dbt's de-facto standard — staging → intermediate → marts — and
-generating a real dbt project rather than inventing a scheme. This is a genuine tension, not a
-settled question, and it is laid out in full in
-[02-environment-blueprint.md](02-environment-blueprint.md). It is tracked as an open decision
-for the owner.
-
-**Whether to emit a transformation project at all.** Related but separable: even if the layer
-names stay, the tool could generate a dbt or Dataform project scaffolded against the created
-datasets. Nothing in the current implementation does this.
+**Whether to emit a transformation project at all.** The tool could generate a dbt or Dataform
+project scaffolded against the datasets it creates. Nothing in the current implementation does,
+and this is separable from D13 above: the layer *names* are dbt's, the *toolchain* is not
+adopted. First-party tooling genuinely leaves the gap open — `dbt init` does not create the
+staging/intermediate/marts folders, and `dbt-codegen` prints SQL to the terminal rather than
+writing files — but taking it on means a dependency, a `profiles.yml`, and a second system in a
+product whose stated v1 workflow is local Python transformation with loads to BigQuery. Laid
+out in [02-environment-blueprint.md](02-environment-blueprint.md).
 
 ---
 

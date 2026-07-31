@@ -71,10 +71,19 @@ def _render(template_name: str, context: dict[str, object]) -> str:
 
 
 def _context(environment: Environment, blueprint: Blueprint) -> dict[str, object]:
+    datasets = environment.desired_datasets(blueprint)
+    serving = blueprint.serving_layer_or_none()
     return {
         "env": environment,
         "blueprint": blueprint,
-        "datasets": environment.desired_datasets(blueprint),
+        "datasets": datasets,
+        # Resolved from the blueprint rather than by appending "_raw" / "_analysis" to the
+        # slug: a runbook that names datasets a custom blueprint never creates is worse than
+        # one that omits the advice.
+        "landing_dataset": datasets[0] if datasets else None,
+        "serving_dataset": next(
+            (spec for spec in datasets if serving and spec.layer_key == serving.key), None
+        ),
         "roles": CONSULTANT_ROLES,
         "generated_on": datetime.now(UTC).strftime("%Y-%m-%d"),
         "consultant_email": environment.consultant_email or "<consultant email not set>",

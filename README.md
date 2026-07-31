@@ -24,12 +24,22 @@ raw client data to a dashboard:
 | --- | --- |
 | `<slug>_raw` | Exactly what the client gave you, never edited. The audit trail. |
 | `<slug>_staging` | Type-cast, deduplicated, renamed. One view per raw table, no joins yet. |
-| `<slug>_clean` | The conformed business model — joined entities at an agreed grain. |
-| `<slug>_analysis` | Curated tables and views shaped for a question. Looker Studio reads only from here. |
+| `<slug>_intermediate` | Stepping stones — one complicated calculation isolated so it can be read on its own. Often empty, by design. |
+| `<slug>_marts` | The finished, business-ready tables and views. Looker Studio reads only from here. |
 
-The layering isn't arbitrary — it's the standard analytics-engineering split (dbt calls the
-middle two staging and marts). Keeping raw untouched is what lets you trace any number on a
-dashboard back to the file it came from.
+The layering isn't arbitrary: the three transformation names are **dbt's de-facto standard**
+(staging → intermediate → marts), which Google's own Dataform best practices also prescribe.
+Using the standard names means an analyst you hire later recognises the structure without a
+briefing. `raw` is not a dbt layer — dbt declares *sources* against tables something else
+already loaded, and never creates them, which is exactly the gap this fills. Keeping raw
+untouched is what lets you trace any number on a dashboard back to the file it came from.
+
+Each dataset also carries a `layer-alias` label with the plain-language name (`marts` is
+labelled `analysis`, `intermediate` is labelled `clean`) so a console dataset list stays
+readable to someone who has never used dbt.
+
+Which layer Looker Studio connects to is the blueprint's `serving_layer` — `marts` in the
+shipped blueprint. Rename the layers in your own blueprint and `bql looker` follows.
 
 ---
 
@@ -106,7 +116,7 @@ bql apply acme --offline --no-dry-run
 | `bql plan <slug>` | Show what applying would change, and why |
 | `bql apply <slug>` | Reconcile the project with the blueprint (dry run unless `--no-dry-run`) |
 | `bql docs <slug>` | Regenerate the client authorization guide and the internal runbook |
-| `bql looker <slug>` | Print a pre-filled Looker Studio connection URL for the analysis layer |
+| `bql looker <slug>` | Print a pre-filled Looker Studio connection URL for the blueprint's serving layer |
 
 ### Generated documentation
 

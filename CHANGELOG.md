@@ -7,6 +7,37 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Layer vocabulary now follows dbt's de-facto standard** — `raw` → `staging` →
+  `intermediate` → `marts`, replacing `raw` → `staging` → `clean` → `analysis` (#5). Two
+  findings drove this past a simple rename: the old `clean` layer was defined as the conformed
+  business model everything downstream reads from, which is dbt's *marts* rather than its
+  *intermediate*, so the definition moved up and `intermediate` became a new (and frequently
+  empty) layer; and `analysis` collided with dbt's reserved `analyses/` directory for SQL that
+  is compiled but never materialised. **Breaking for any provisioned environment** — BigQuery
+  cannot rename a dataset — but nothing had been provisioned when this landed.
+- The plain-language names survive as a new `layer-alias` label, emitted only where the two
+  vocabularies differ (`intermediate`→`clean`, `marts`→`analysis`).
+- The client authorization document gained a **Stage** column, so each dataset id sits beside
+  its plain-language name.
+- The `standard` blueprint is now version 2.
+
+### Added
+
+- **`serving_layer` on the blueprint** — names the layer BI tools connect to, validated at
+  load against the declared layer keys.
+
+### Fixed
+
+- **`bql looker` no longer depends on a hardcoded layer name** (#5). It resolved its target by
+  testing `layer_key == "analysis"`, so any blueprint that renamed that layer — renaming being
+  the documented customisation seam — silently lost the command. It now follows
+  `serving_layer`, and declines to guess when a blueprint names none.
+- The generated internal runbook and client document resolve the landing and serving datasets
+  from the blueprint instead of appending `_raw` / `_analysis` to the environment slug, so
+  neither can name a dataset a custom blueprint never creates.
+
 ## [0.1.0] — 2026-07-21
 
 Initial scaffold. Stage one — provisioning environments in your own Google Cloud projects —
