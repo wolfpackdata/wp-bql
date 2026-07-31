@@ -41,8 +41,9 @@
 - **This blueprint declares no serving layer.** Set `serving_layer` in the blueprint before
   connecting Looker Studio, so the target is recorded rather than chosen ad hoc.
 {% endif -%}
-- **Layer names follow dbt's vocabulary** (staging → intermediate → marts). `intermediate`
-  being empty is the expected state on a small engagement, not an unfinished step.
+- **Layer names follow dbt's vocabulary** (staging → intermediate → marts). Staging stays
+  strictly one-to-one with raw, so the first join across sources belongs in `intermediate`,
+  not in staging and not straight into marts.
 
 ## Routine commands
 

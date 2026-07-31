@@ -13,10 +13,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `intermediate` → `marts`, replacing `raw` → `staging` → `clean` → `analysis` (#5). Two
   findings drove this past a simple rename: the old `clean` layer was defined as the conformed
   business model everything downstream reads from, which is dbt's *marts* rather than its
-  *intermediate*, so the definition moved up and `intermediate` became a new (and frequently
-  empty) layer; and `analysis` collided with dbt's reserved `analyses/` directory for SQL that
-  is compiled but never materialised. **Breaking for any provisioned environment** — BigQuery
-  cannot rename a dataset — but nothing had been provisioned when this landed.
+  *intermediate*, so the definition moved up and `intermediate` became a genuinely new layer
+  carrying the modelling work between staging and the published outputs (#7); and `analysis`
+  collided with dbt's reserved `analyses/` directory for SQL that is compiled but never
+  materialised. **Breaking for any provisioned environment** — BigQuery cannot rename a
+  dataset — but nothing had been provisioned when this landed.
 - The plain-language names survive as a new `layer-alias` label, emitted only where the two
   vocabularies differ (`intermediate`→`clean`, `marts`→`analysis`).
 - The client authorization document gained a **Stage** column, so each dataset id sits beside
