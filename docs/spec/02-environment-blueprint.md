@@ -109,18 +109,20 @@ landed as tables, it is derived and cheap to rebuild from raw, so it should expi
 
 ### `<slug>_intermediate` — Intermediate (alias: `clean`)
 
-**What belongs here.** Single-purpose stepping stones between staging and the finished
-tables: a regrain, a pivot, a fan-out, one complicated calculation isolated so it can be read
-and tested on its own rather than buried inside a large query.
+**What belongs here.** The modelling work between staging and the finished tables. Staging is
+strictly one-to-one with raw and forbids joins, so **the first join across sources lands
+here**, along with regraining, fan-out, pivots, and any calculation worth building up in
+readable steps rather than burying inside a single large query. This is where the shape of the
+data stops being a property of the source systems and starts being a property of the business.
 
 **What must never happen here.** Nothing outside the project reads from intermediate, and no
-dashboard points at it. It is scaffolding for the marts layer, not a published surface.
+dashboard points at it. It is the workshop for the marts layer, not a published surface.
 
-**This layer is frequently empty, and that is the expected state.** On a small engagement
-there is often nothing that needs isolating, and an empty `<slug>_intermediate` is not an
-unfinished step. If a blueprint copy drops the layer entirely, that is a legitimate
-customisation — but the dataset costs nothing empty, and having it there means the first
-complicated calculation has an obvious home instead of landing in marts.
+**How full this layer gets is not something the blueprint predicts.** An earlier draft of this
+document described `intermediate` as "frequently empty, and that is the expected state." That
+was wrong, and it was actively harmful advice: a layer described as expected-empty invites
+pushing its work into marts, which is precisely the coupling the split exists to prevent. The
+volume of intermediate models is a property of the engagement, not of the standard.
 
 **Retention.** None.
 
@@ -271,7 +273,7 @@ cost is not a question to leave open.
 | --- | --- | --- |
 | Sources (`__sources.yml` declarations) | `raw` | **Not equivalent, and kept anyway.** dbt sources are *declarations* pointing at tables that already exist; they are not a model layer and dbt does not create them. `<slug>_raw` is the real dataset those declarations would point at. The tool creates it precisely because dbt will not. |
 | `staging/` | `staging` | **Exact.** One model per source table, strictly one to one, renaming and casting only, no joins, materialised as views. dbt adds a model-naming rule recorded above: `stg_<source>__<entity>s`, one subfolder per source system. |
-| `intermediate/` | `intermediate` (was `clean`) | **Renamed and redefined.** The old `clean` was described as the conformed business model that everything downstream reads from — which is dbt's *marts*, not its intermediate. dbt's intermediate is single-purpose stepping stones, frequently ephemeral, not exposed. So the definition moved up and the layer became a genuinely new, often-empty one. |
+| `intermediate/` | `intermediate` (was `clean`) | **Renamed and redefined.** The old `clean` was described as the conformed business model that everything downstream reads from — which is dbt's *marts*, not its intermediate. dbt's intermediate is the modelling work between staging and the published outputs — joins across sources, regraining, isolated complex logic — and is not exposed. So the definition moved up into marts, and `intermediate` became a genuinely new layer carrying the work that the old `clean` and `analysis` layers had split between them. |
 | `marts/` | `marts` (was `analysis`) | **Renamed, and it absorbed `clean`'s definition.** Business-conformed outputs *and* the report-shaped tables the old `analysis` layer held. dbt subdivides marts by business domain, not by conformed-versus-report-shaped, and names entities in plain English (`customers`, `orders`) without mandating `fct_`/`dim_` prefixes. |
 | bronze / silver / gold (medallion) | raw / staging+intermediate / marts | **Loose only.** Strict "bronze" means raw-as-loaded, whereas dbt staging already renames and casts. Do not treat medallion terms as synonyms. |
 
@@ -281,8 +283,10 @@ cost is not a question to leave open.
 role, different emphasis," which was too generous and would have produced a mislabelled layer.
 Reading the two definitions side by side — "the conformed business model everything downstream
 reads from" against "single-purpose steps not exposed in the production schema" — shows that
-`clean` was marts. Adopting the vocabulary honestly therefore meant moving a definition, not
-renaming a key, and accepting that the new `intermediate` layer is frequently empty.
+`clean` was marts. Adopting the vocabulary honestly therefore meant moving a definition rather
+than renaming a key, which leaves `intermediate` as a genuinely new layer: the modelling work
+between staging and the published outputs, which the old two-layer split had nowhere
+particular to put.
 
 **`analysis` collided with dbt outright.** dbt reserves an `analyses/` directory
 (`analysis-paths` in `dbt_project.yml`) for SQL that is compiled but never materialised into

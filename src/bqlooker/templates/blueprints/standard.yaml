@@ -58,9 +58,9 @@ layers:
     alias: clean
     title: Intermediate
     purpose: >-
-      Working steps between staging and the finished tables, where one complicated
-      calculation is broken into readable pieces instead of being buried in a single large
-      query. Frequently empty on smaller projects — that is the expected state, not a gap.
+      Where the modelling work happens: data from different sources is joined together,
+      records are reshaped to a common grain, and complicated calculations are built up in
+      readable steps rather than one large query. Dashboards do not read from here.
     default_table_expiration_days: null
 
   - key: marts

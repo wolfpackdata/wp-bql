@@ -24,7 +24,7 @@ raw client data to a dashboard:
 | --- | --- |
 | `<slug>_raw` | Exactly what the client gave you, never edited. The audit trail. |
 | `<slug>_staging` | Type-cast, deduplicated, renamed. One view per raw table, no joins yet. |
-| `<slug>_intermediate` | Stepping stones — one complicated calculation isolated so it can be read on its own. Often empty, by design. |
+| `<slug>_intermediate` | The modelling work — the first joins across sources, regraining, complex logic built up in readable steps. Not published. |
 | `<slug>_marts` | The finished, business-ready tables and views. Looker Studio reads only from here. |
 
 The layering isn't arbitrary: the three transformation names are **dbt's de-facto standard**
