@@ -9,6 +9,27 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`bql load <slug> <object-path>`** loads one delivered object from the landing bucket into
+  the raw dataset **and records where it came from** (#14). Dry by default, like every other
+  command that touches real Google Cloud state.
+- **Provenance is recorded in two places, because neither is sufficient alone.** Table labels
+  name the *last* load — cheap, visible in the console beside the table — and cannot hold a
+  `gs://` URI, since BigQuery caps label values at 63 characters and forbids slashes, so they
+  carry the basename and generation. A **`bql_load_manifest` table inside the raw dataset**
+  holds the full history: complete URI, generation, size, arrival time, job id, row count and
+  write disposition.
+- **The generation is the field that matters.** Two deliveries can share a path and, with
+  versioning on, both still exist — a manifest keyed on path alone would quietly claim a table
+  came from a file it did not.
+- Raw stays append-only: **no code path offers `WRITE_TRUNCATE`**, pinned by a test that parses
+  the package for that literal rather than grepping its text. Correcting a bad load means
+  loading the corrected object, not erasing the evidence of the first attempt.
+- The destination table and source format are **derived** from the object path, so the same
+  file delivered monthly lands in the same table — and an unrecognised extension is **refused
+  rather than guessed**, since a misidentified format loads successfully and puts nonsense in
+  the one layer that has to be trustworthy.
+- The internal runbook now explains how to answer "which file did this number come from".
+
 - **`bql upload-url <slug> <filename>`** — a V4 signed upload URL for one file into the
   landing bucket (#12). The client needs no Google Cloud account, no login, and no permission
   at all; the URL permits exactly one `PUT` to exactly one path, with no read and no listing.

@@ -55,6 +55,12 @@ or lifecycle rule it did not add. It holds the only copy of what the client sent
 {% if bucket -%}
 - **Never ask a client to load into BigQuery directly.** Every delivery goes through
   `{{ bucket.name }}` first, so the original file survives and the load is repeatable.
+- **Every load records where it came from.** `bql load` writes the source object's URI and
+  generation onto the loaded table as labels, and a full row into
+  {% if landing_dataset %}`{{ landing_dataset.dataset_id }}.bql_load_manifest`{% else %}the raw dataset's `bql_load_manifest` table{% endif %}.
+  Reading that table is how you answer "which file did this number come from" without
+  guessing — and the **generation** is the part that matters, because two deliveries can
+  share a filename and versioning means both still exist.
 {% endif -%}
 - **Transformation happens in Python locally**, then loads to BigQuery. Moving to
   server-side processing is a later step, not a v1 requirement.
@@ -80,6 +86,12 @@ bql apply {{ env.slug }} --no-dry-run
 
 # Re-check permissions and naming before a big change
 bql doctor {{ env.slug }}
+
+# Issue a client an upload link for one file
+bql upload-url {{ env.slug }} their-export.csv --source their-system
+
+# Load a delivered object into raw, recording where it came from
+bql load {{ env.slug }} <object-path> --no-dry-run
 
 # Regenerate this runbook and the client authorization guide
 bql docs {{ env.slug }}

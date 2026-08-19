@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import sys
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -24,9 +24,19 @@ from .config import Settings
 from .docgen import write_documents
 from .environment import Environment
 from .errors import BqlError
-from .gcp.gateway import BigQueryGateway, BucketState, StorageGateway
+from .gcp.gateway import BigQueryGateway, BucketState, DatasetState, StorageGateway
 from .gcp.memory import InMemoryBigQueryGateway, InMemoryStorageGateway
 from .ingest import SignedUpload, object_path, resolve_expiry
+from .loading import (
+    MANIFEST_SCHEMA,
+    MANIFEST_TABLE,
+    LoadRecord,
+    ObjectInfo,
+    raw_dataset_of,
+    source_format_for,
+    table_name_for,
+    validate_table_name,
+)
 from .looker import build_datasource_url
 from .plan import ActionKind, Plan, apply_plan, build_plan
 from .preflight import Severity, run_preflight
@@ -61,6 +71,22 @@ app = typer.Typer(
 )
 console = Console()
 
+
+def _offline_object(bucket: str, object_path: str) -> ObjectInfo:
+    """A stand-in for a delivered object, so `--offline` can demonstrate a load.
+
+    Its generation says OFFLINE rather than a plausible 19-digit number, for the same reason
+    the offline signed URL says it is not a real signature: a demonstration that could be
+    mistaken for the real thing is worse than no demonstration.
+    """
+    return ObjectInfo(
+        uri=f"gs://{bucket}/{object_path}",
+        generation="OFFLINE",
+        size_bytes=0,
+        updated_at=datetime.now(UTC),
+    )
+
+
 OfflineOption = Annotated[
     bool,
     typer.Option(
@@ -83,13 +109,24 @@ def _settings(data_dir: Path | None = None) -> Settings:
     return settings
 
 
-def _gateway(project_id: str, offline: bool, settings: Settings) -> BigQueryGateway:
-    """Build the right gateway, keeping the offline path a single obvious branch."""
+def _gateway(
+    project_id: str,
+    offline: bool,
+    settings: Settings,
+    seed_datasets: list[DatasetState] | None = None,
+) -> BigQueryGateway:
+    """Build the right gateway, keeping the offline path a single obvious branch.
+
+    ``seed_datasets`` pre-populates the offline gateway, on the same terms as ``_storage``'s
+    seeds: only commands that act on datasets *assumed* to exist may use it. `plan`, `apply`
+    and `doctor` must not — reporting what is missing is their entire job.
+    """
     if offline:
         console.print(
             "[yellow]offline mode[/yellow] — nothing will be read from or written to Google Cloud"
         )
-        return InMemoryBigQueryGateway(project_id=project_id)
+        seeded = {state.dataset_id: state for state in seed_datasets or []}
+        return InMemoryBigQueryGateway(project_id=project_id, datasets=seeded)
 
     from .gcp.bigquery import BigQueryGateway as RealGateway
 
@@ -103,18 +140,20 @@ def _storage(
     offline: bool,
     settings: Settings,
     seed: BucketState | None = None,
+    seed_object: ObjectInfo | None = None,
 ) -> StorageGateway:
     """The Cloud Storage counterpart of :func:`_gateway`, for the landing bucket.
 
-    ``seed`` pre-populates the offline gateway with a bucket. Commands that *read* state —
-    plan, apply, doctor — must never use it: their whole job is to report what is missing,
-    and an offline run that pretends the bucket already exists would report nothing to do.
-    Commands that act on a bucket assumed to exist, like issuing an upload URL, need it, or
-    their offline path can only ever produce "run apply first".
+    ``seed`` and ``seed_object`` pre-populate the offline gateway. Commands that *read* state
+    — plan, apply, doctor — must never use them: their whole job is to report what is
+    missing, and an offline run pretending the bucket already exists would report nothing to
+    do. Commands that act on a resource assumed to exist need them, or their offline path can
+    only ever produce "run apply first" and demonstrate nothing.
     """
     if offline:
         buckets = {seed.name: seed} if seed is not None else None
-        return InMemoryStorageGateway(project_id=project_id, buckets=buckets)
+        objects = {seed_object.uri: seed_object} if seed_object is not None else None
+        return InMemoryStorageGateway(project_id=project_id, buckets=buckets, objects=objects)
 
     from .gcp.storage import StorageGateway as RealStorageGateway
 
@@ -297,6 +336,121 @@ def apply(
     console.print("\nDocumentation regenerated:")
     for path in written:
         console.print(f"  {path}")
+
+
+@app.command(name="load")
+def load(
+    slug: str,
+    object_path_arg: Annotated[
+        str,
+        typer.Argument(
+            metavar="OBJECT_PATH",
+            help="Path of the delivered object inside the landing bucket.",
+        ),
+    ],
+    table: Annotated[
+        str | None,
+        typer.Option("--table", help="Raw table to load into. Derived from the filename if unset."),
+    ] = None,
+    source_format: Annotated[
+        str | None,
+        typer.Option("--format", help="Override the format inferred from the file extension."),
+    ] = None,
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run/--no-dry-run",
+            help="Dry run by default. Pass --no-dry-run to actually load into BigQuery.",
+        ),
+    ] = True,
+    offline: OfflineOption = False,
+    data_dir: DataDirOption = None,
+) -> None:
+    """Load one object from the landing bucket into the raw dataset, recording where it came from.
+
+    Raw is append-only: this never truncates a table. Correcting a bad load means loading the
+    corrected object, not erasing the evidence of the first attempt.
+    """
+    settings = _settings(data_dir)
+    environment = Environment.load(settings, slug)
+    blueprint = environment.load_blueprint()
+
+    spec = environment.desired_bucket(blueprint)
+    if spec is None:
+        console.print(
+            f"[yellow]Blueprint {blueprint.name!r} declares no landing bucket[/yellow], so there "
+            "is nothing to load from."
+        )
+        raise typer.Exit(code=1)
+
+    dataset = raw_dataset_of(
+        [d.dataset_id for d in environment.desired_datasets(blueprint)],
+        blueprint.layers[0].key,
+        environment.slug,
+    )
+    table_id = validate_table_name(table) if table else table_name_for(object_path_arg)
+    fmt = source_format or source_format_for(object_path_arg)
+
+    storage = _storage(
+        environment.project_id,
+        offline,
+        settings,
+        seed=BucketState(name=spec.name, location=spec.location),
+        # Offline has no object store, so a stand-in stands in — clearly labelled, since a
+        # generation of "OFFLINE" in a manifest row is unmistakable, where a plausible
+        # 19-digit number would not be.
+        seed_object=_offline_object(spec.name, object_path_arg) if offline else None,
+    )
+    obj = storage.get_object(spec.name, object_path_arg)
+    if obj is None:
+        console.print(f"[red]No object at[/red] gs://{spec.name}/{object_path_arg}")
+        raise typer.Exit(code=1)
+
+    record = LoadRecord(destination_table=table_id, source=obj, source_format=fmt)
+
+    table_view = Table(title=f"Load — {slug}")
+    table_view.add_column("Field")
+    table_view.add_column("Value", style="cyan")
+    table_view.add_row("Source object", obj.uri)
+    table_view.add_row("Generation", obj.generation)
+    table_view.add_row("Size", f"{obj.size_bytes:,} bytes")
+    table_view.add_row("Format", fmt)
+    table_view.add_row("Destination", f"{environment.project_id}.{dataset}.{table_id}")
+    table_view.add_row("Write disposition", record.write_disposition)
+    table_view.add_row("Manifest", f"{dataset}.{MANIFEST_TABLE}")
+    console.print(table_view)
+
+    if dry_run:
+        console.print(
+            Panel(
+                "This was a [bold]dry run[/bold]. Nothing was loaded.\n"
+                + f"To load for real:  [bold]bql load {slug} {object_path_arg} --no-dry-run[/bold]",
+                border_style="yellow",
+            )
+        )
+        return
+
+    gateway = _gateway(
+        environment.project_id,
+        offline,
+        settings,
+        seed_datasets=[
+            DatasetState(dataset_id=d.dataset_id, location=d.location)
+            for d in environment.desired_datasets(blueprint)
+        ],
+    )
+    outcome = gateway.load_table_from_uri(
+        dataset, table_id, obj.uri, fmt, record.write_disposition, record.labels()
+    )
+    record.load_job_id = outcome.job_id
+    record.row_count = outcome.row_count
+
+    gateway.append_rows(dataset, MANIFEST_TABLE, MANIFEST_SCHEMA, [record.as_row()])
+
+    console.print(
+        f"[green]OK[/green] loaded {outcome.row_count:,} row(s) into {dataset}.{table_id} "
+        f"(job {outcome.job_id}) and recorded the source object in {MANIFEST_TABLE}"
+    )
 
 
 @app.command(name="upload-url")

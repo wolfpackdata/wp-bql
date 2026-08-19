@@ -11,10 +11,11 @@ removes an IAM binding or a label it did not add, and it never turns versioning 
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ..errors import BqlError, GoogleCloudUnavailable, PreflightError
+from ..loading import ObjectInfo
 from .auth import DEFAULT_SCOPES, resolve_credentials
 from .gateway import (
     ENFORCED_PUBLIC_ACCESS_PREVENTION,
@@ -183,6 +184,30 @@ class StorageGateway:
         )
         response = client.test_iam_permissions(request=request)
         return set(response.permissions)
+
+    def get_object(self, bucket: str, object_path: str) -> ObjectInfo | None:
+        """What Cloud Storage knows about one delivered object.
+
+        ``reload()`` rather than trusting the lazily-constructed blob, because the fields the
+        manifest needs — generation, size, update time — are only populated by a real GET.
+        """
+        from google.api_core import exceptions as api_exceptions
+
+        blob = self._client.bucket(bucket).blob(object_path)
+        try:
+            blob.reload()
+        except api_exceptions.NotFound:
+            return None
+
+        return ObjectInfo(
+            uri=f"gs://{bucket}/{object_path}",
+            # Stringified deliberately: a generation is a 19-digit integer that survives a
+            # round trip through JSON and a spreadsheet intact only as text.
+            generation=str(blob.generation or ""),
+            size_bytes=int(blob.size or 0),
+            updated_at=blob.updated or datetime.now(UTC),
+            content_type=blob.content_type or "",
+        )
 
     # ---- signing ---------------------------------------------------------------------
 
