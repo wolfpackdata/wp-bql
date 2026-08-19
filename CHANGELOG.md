@@ -7,6 +7,19 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **`docs/spec/05-dbt-project-generation.md`** — pins the blueprint ↔ dbt layer mapping as a
+  committed contract (#17): `raw` is a *source* declaration dbt never writes to, `staging` is
+  `stg_<source>__<entity>s` as views, `intermediate` is `int_<entity>__<verb>`, and marts are
+  named by plain entity noun with no `fct_`/`dim_` prefixes, subdivided by business domain per
+  the official dbt guide. Records that `+schema:` is **concatenated** onto the target schema by
+  dbt's `generate_schema_name` macro rather than used verbatim — a generator that assumed
+  otherwise would write every model into the wrong dataset. The generator design around the
+  mapping stays explicitly unbuilt, and **where dbt executes** — the consultant's machine, a
+  hosted Cloud Run job, or Dataform-in-BigQuery — is left open, along with the fact that
+  adopting dbt at all is a pivot from the recorded local-Python transformation workflow.
+
 ### Changed
 
 - **Raw data now lands in a Cloud Storage bucket first; nothing loads into BigQuery
