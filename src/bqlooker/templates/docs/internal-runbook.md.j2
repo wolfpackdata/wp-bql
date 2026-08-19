@@ -14,6 +14,26 @@
 | Created | {{ env.created_at or "not yet applied" }} |
 | Runbook generated | {{ generated_on }} |
 
+{% if bucket %}
+## The landing bucket
+
+| | |
+| --- | --- |
+| Bucket | `{{ bucket.name }}` |
+| Location | `{{ bucket.location }}` (immutable, and must stay compatible with the datasets) |
+| Storage class | `{{ bucket.storage_class }}` |
+| Lifecycle | {% if bucket_config and bucket_config.lifecycle %}{% for rule in bucket_config.lifecycle %}{{ rule.describe() }}{% if not loop.last %}; {% endif %}{% endfor %}{% else %}none — objects stay in `{{ bucket.storage_class }}` forever{% endif %} |
+| Labels | {% for key, value in bucket.labels | dictsort %}`{{ key }}={{ value }}`{% if not loop.last %}, {% endif %}{% endfor %} |
+| IAM | {% if bucket.iam_bindings %}{% for role, members in bucket.iam_bindings | dictsort %}`{{ role }}` → {{ members | join(', ') }}{% if not loop.last %}; {% endif %}{% endfor %}{% else %}none beyond the project's own{% endif %} |
+
+**All client raw data lands here and BigQuery is loaded from here. There is no other
+ingestion path.** Uniform bucket-level access, public access prevention and object versioning
+are enforced by `bql` on every apply — if someone turns one off in the console, the next
+`bql plan` reports it as a SECURITY reason and the next apply corrects it.
+
+`bql` never deletes this bucket, never deletes an object in it, and never removes a binding
+or lifecycle rule it did not add. It holds the only copy of what the client sent.
+{% endif %}
 ## The layers
 
 {% for dataset in datasets %}
@@ -30,7 +50,11 @@
 
 {% if landing_dataset -%}
 - **Never edit `{{ landing_dataset.dataset_id }}` by hand.** It is the audit trail. If raw
-  data is wrong, reload it; do not patch it.
+  data is wrong, reload it{% if bucket %} from the object in `{{ bucket.name }}`{% endif %}; do not patch it.
+{% endif -%}
+{% if bucket -%}
+- **Never ask a client to load into BigQuery directly.** Every delivery goes through
+  `{{ bucket.name }}` first, so the original file survives and the load is repeatable.
 {% endif -%}
 - **Transformation happens in Python locally**, then loads to BigQuery. Moving to
   server-side processing is a later step, not a v1 requirement.
@@ -66,6 +90,8 @@ bql docs {{ env.slug }}
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | `403 Access Denied` on apply | Missing `bigquery.datasets.create` on the project | Run `bql doctor {{ env.slug }}` — it names the exact missing permissions |
+| `403` reading the bucket | Either missing `storage.buckets.get`, or the name belongs to someone else — bucket names are globally unique | Run `bql doctor {{ env.slug }}`; if permissions are fine, the name is taken and the environment slug has to change |
+| Load job fails on location | Bucket and dataset are in incompatible locations | Neither location can be changed. Create a co-located bucket and copy the objects across |
 | Dataset exists in the wrong location | Someone created it by hand in a different region | Locations are immutable. Delete the dataset by hand and re-apply, or change the environment's location |
 | Plan shows changes every run | A field is being set outside this tool | Compare `bql plan {{ env.slug }}` output against the console; the plan lists its reasons per dataset |
 

@@ -26,6 +26,7 @@ dependencies = [
 # tests install and run without credentials or network access.
 gcp = [
     "google-cloud-bigquery>=3.25",
+    "google-cloud-storage>=2.18",
     "google-cloud-resource-manager>=1.12",
     "google-auth>=2.30",
     "google-api-python-client>=2.130",

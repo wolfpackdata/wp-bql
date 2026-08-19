@@ -32,7 +32,11 @@ Plus the bucket that feeds it:
 
 | Resource | Holds |
 | --- | --- |
-| `<slug>-landing` | Every file the client delivers, byte for byte, under its original name. Uniform bucket-level access on, public access prevention enforced, object versioning on — none of which are configurable, because each is a way client data leaks or becomes unrecoverable. |
+| `<project-id>-<slug>-landing` | Every file the client delivers, byte for byte, under its original name. Uniform bucket-level access on, public access prevention enforced, object versioning on — none of which are configurable, because each is a way client data leaks or becomes unrecoverable. |
+
+The bucket name leads with the project id because bucket names share **one global namespace
+with every other Google Cloud customer** — `acme-landing` is almost certainly already taken
+by a stranger, and a project id is itself globally unique.
 
 **Raw data lands in the bucket first, and BigQuery is loaded from the bucket. Nothing loads
 into BigQuery directly, and no client is ever asked to.** Preparing data against objects costs

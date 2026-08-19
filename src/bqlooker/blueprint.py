@@ -11,6 +11,7 @@ onboarded" is answered by editing a blueprint, not by editing code.
 
 from __future__ import annotations
 
+import re
 from importlib import resources
 from pathlib import Path
 from typing import Annotated, Literal
@@ -27,6 +28,29 @@ from pydantic import (
 
 from .errors import BlueprintError
 from .naming import validate_slug
+
+# Storage classes Cloud Storage accepts, cheapest-to-read first. Restricting to this set
+# keeps a typo in a blueprint from reaching the API as a 400 at create time.
+StorageClass = Literal["STANDARD", "NEARLINE", "COLDLINE", "ARCHIVE"]
+
+# Roles granted on the landing bucket. Deliberately excludes `roles/storage.admin`, which
+# carries setIamPolicy on the bucket and is a privilege-escalation primitive for the same
+# reason `roles/resourcemanager.projectIamAdmin` is at project level.
+BucketRole = Literal[
+    "roles/storage.objectAdmin",
+    "roles/storage.objectUser",
+    "roles/storage.objectViewer",
+    "roles/storage.objectCreator",
+]
+
+# APIs a project must have enabled before an apply can succeed. BigQuery has always been
+# required; the other two arrive with the landing bucket — Cloud Storage for the bucket, and
+# IAM Credentials for keyless V4 signing of upload URLs.
+REQUIRED_APIS = (
+    "bigquery.googleapis.com",
+    "storage.googleapis.com",
+    "iamcredentials.googleapis.com",
+)
 
 BUILTIN_BLUEPRINT_PACKAGE = "bqlooker.templates.blueprints"
 
@@ -50,6 +74,81 @@ class AccessGrant(BaseModel):
     def as_entry(self) -> dict[str, str]:
         """Render as the ``{role, <kind>: <member>}`` shape the BigQuery API expects."""
         return {"role": self.role, self.kind: self.member}
+
+
+class LifecycleRule(BaseModel):
+    """One Cloud Storage lifecycle rule on the landing bucket."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["SetStorageClass", "Delete"]
+    age_days: int = Field(ge=1, description="Apply to objects older than this many days.")
+    storage_class: StorageClass | None = Field(
+        default=None, description="Required for SetStorageClass; meaningless for Delete."
+    )
+
+    @model_validator(mode="after")
+    def _action_and_storage_class_agree(self) -> LifecycleRule:
+        if self.action == "SetStorageClass" and self.storage_class is None:
+            raise ValueError("a SetStorageClass rule must name a storage_class")
+        if self.action == "Delete" and self.storage_class is not None:
+            raise ValueError("a Delete rule cannot name a storage_class")
+        return self
+
+    def describe(self) -> str:
+        """One line of plain English, for the plan and the generated documents."""
+        if self.action == "Delete":
+            return f"delete objects {self.age_days} days after they arrive"
+        return f"move objects to {self.storage_class} {self.age_days} days after they arrive"
+
+
+class BucketGrant(BaseModel):
+    """One IAM binding on the landing bucket."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: BucketRole
+    member: str = Field(min_length=1, description="A full IAM member, e.g. user:a@b.com.")
+    note: str = ""
+
+
+class LandingBucket(BaseModel):
+    """The Cloud Storage bucket every piece of client raw data lands in.
+
+    The one resource in a blueprint that is not a BigQuery dataset. What is configurable
+    here is deliberately narrow: the four settings that decide whether client data can leak
+    or be destroyed are enforced by the tool rather than offered as choices, and so do not
+    appear as fields. See ``docs/spec/02-environment-blueprint.md``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name_suffix: str = Field(
+        default="landing",
+        min_length=1,
+        description=(
+            "Appended to the project id and environment slug to form the bucket name. The "
+            "project id leads because bucket names share one global namespace."
+        ),
+    )
+    storage_class: StorageClass = "STANDARD"
+    lifecycle: list[LifecycleRule] = Field(default_factory=list)
+    grants: list[BucketGrant] = Field(default_factory=list)
+
+    @field_validator("name_suffix")
+    @classmethod
+    def _suffix_is_bucket_safe(cls, value: str) -> str:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", value):
+            raise ValueError(
+                f"{value!r} is not usable in a bucket name: use lowercase letters, digits and "
+                "hyphens, starting with a letter or digit"
+            )
+        return value
+
+    @property
+    def deletes_objects(self) -> bool:
+        """True when a lifecycle rule would delete a client's delivered files."""
+        return any(rule.action == "Delete" for rule in self.lifecycle)
 
 
 class Layer(BaseModel):
@@ -99,6 +198,14 @@ class Blueprint(BaseModel):
         ),
     )
     layers: Annotated[list[Layer], Field(min_length=1)]
+    landing_bucket: LandingBucket | None = Field(
+        default=None,
+        description=(
+            "The Cloud Storage bucket raw data lands in before BigQuery is loaded from it. "
+            "Optional so a blueprint can describe datasets alone, but the shipped blueprint "
+            "declares one: it is the only supported ingestion path."
+        ),
+    )
     labels: dict[str, str] = Field(default_factory=dict)
     grants: list[AccessGrant] = Field(
         default_factory=list,

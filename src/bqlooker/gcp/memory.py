@@ -11,7 +11,7 @@ from __future__ import annotations
 import copy
 
 from ..errors import BqlError
-from .gateway import DatasetState
+from .gateway import BucketState, DatasetState
 
 # Everything the applier could conceivably need. The in-memory gateway grants all of them
 # unless a test narrows the set.
@@ -73,6 +73,75 @@ class InMemoryBigQueryGateway:
                 "location cannot be changed after creation."
             )
         self._datasets[state.dataset_id] = copy.deepcopy(state)
+
+    def check_permissions(self, permissions: list[str]) -> set[str]:
+        self.calls.append(("check_permissions", ",".join(sorted(permissions))))
+        return {permission for permission in permissions if permission in self._granted}
+
+
+# Storage permissions the applier could need. Same shape as ALL_PERMISSIONS above: the
+# in-memory gateway grants everything unless a test narrows the set.
+ALL_STORAGE_PERMISSIONS = frozenset(
+    {
+        "storage.buckets.create",
+        "storage.buckets.get",
+        "storage.buckets.update",
+        "storage.buckets.getIamPolicy",
+        "storage.buckets.setIamPolicy",
+        "storage.objects.create",
+        "storage.objects.get",
+        "storage.objects.list",
+    }
+)
+
+
+class InMemoryStorageGateway:
+    """A Cloud Storage stand-in backed by a dictionary.
+
+    Enforces the one invariant the real API does that matters most here: a bucket's location
+    cannot change after creation. A plan that succeeds against this is not obviously wrong
+    against the real thing.
+    """
+
+    def __init__(
+        self,
+        project_id: str = "offline-project",
+        buckets: dict[str, BucketState] | None = None,
+        granted_permissions: set[str] | None = None,
+    ) -> None:
+        self._project_id = project_id
+        self._buckets: dict[str, BucketState] = dict(buckets or {})
+        self._granted = set(
+            ALL_STORAGE_PERMISSIONS if granted_permissions is None else granted_permissions
+        )
+        self.calls: list[tuple[str, str]] = []
+
+    @property
+    def project_id(self) -> str:
+        return self._project_id
+
+    def get_bucket(self, name: str) -> BucketState | None:
+        self.calls.append(("get_bucket", name))
+        found = self._buckets.get(name)
+        return copy.deepcopy(found) if found else None
+
+    def create_bucket(self, state: BucketState) -> None:
+        self.calls.append(("create_bucket", state.name))
+        if state.name in self._buckets:
+            raise BqlError(f"Bucket {state.name!r} already exists.")
+        self._buckets[state.name] = copy.deepcopy(state)
+
+    def update_bucket(self, state: BucketState) -> None:
+        self.calls.append(("update_bucket", state.name))
+        existing = self._buckets.get(state.name)
+        if existing is None:
+            raise BqlError(f"Bucket {state.name!r} does not exist.")
+        if existing.location.upper() != state.location.upper():
+            raise BqlError(
+                f"Bucket {state.name!r} is in {existing.location!r}; a bucket's location "
+                "cannot be changed after creation."
+            )
+        self._buckets[state.name] = copy.deepcopy(state)
 
     def check_permissions(self, permissions: list[str]) -> set[str]:
         self.calls.append(("check_permissions", ",".join(sorted(permissions))))

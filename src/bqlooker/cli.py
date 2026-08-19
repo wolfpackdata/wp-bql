@@ -23,8 +23,8 @@ from .config import Settings
 from .docgen import write_documents
 from .environment import Environment
 from .errors import BqlError
-from .gcp.gateway import BigQueryGateway
-from .gcp.memory import InMemoryBigQueryGateway
+from .gcp.gateway import BigQueryGateway, StorageGateway
+from .gcp.memory import InMemoryBigQueryGateway, InMemoryStorageGateway
 from .looker import build_datasource_url
 from .plan import ActionKind, Plan, apply_plan, build_plan
 from .preflight import Severity, run_preflight
@@ -94,6 +94,16 @@ def _gateway(project_id: str, offline: bool, settings: Settings) -> BigQueryGate
     gateway = RealGateway(project_id, settings.impersonate_service_account)
     console.print(f"[dim]authenticated via {gateway.credential_source}[/dim]")
     return gateway
+
+
+def _storage(project_id: str, offline: bool, settings: Settings) -> StorageGateway:
+    """The Cloud Storage counterpart of :func:`_gateway`, for the landing bucket."""
+    if offline:
+        return InMemoryStorageGateway(project_id=project_id)
+
+    from .gcp.storage import StorageGateway as RealStorageGateway
+
+    return RealStorageGateway(project_id, settings.impersonate_service_account)
 
 
 # ---- commands -------------------------------------------------------------------------
@@ -206,8 +216,9 @@ def plan(
     environment = Environment.load(settings, slug)
     blueprint = environment.load_blueprint()
     gateway = _gateway(environment.project_id, offline, settings)
+    storage = _storage(environment.project_id, offline, settings)
 
-    result = build_plan(gateway, environment, blueprint)
+    result = build_plan(gateway, environment, blueprint, storage=storage)
     _print_plan(result)
 
 
@@ -232,6 +243,7 @@ def apply(
     environment = Environment.load(settings, slug)
     blueprint = environment.load_blueprint()
     gateway = _gateway(environment.project_id, offline, settings)
+    storage = _storage(environment.project_id, offline, settings)
 
     report = run_preflight(gateway, environment, blueprint)
     for check in report.failures:
@@ -242,7 +254,7 @@ def apply(
         console.print("\nFix the failures above, or re-run with --skip-preflight to override.")
         raise typer.Exit(code=2)
 
-    result = build_plan(gateway, environment, blueprint)
+    result = build_plan(gateway, environment, blueprint, storage=storage)
     _print_plan(result)
 
     if result.is_empty:
@@ -262,7 +274,7 @@ def apply(
         f"\n[bold red]Applying to real project {environment.project_id}[/bold red] "
         f"({len(result.changes)} change(s))"
     )
-    for line in apply_plan(gateway, result, dry_run=False):
+    for line in apply_plan(gateway, result, dry_run=False, storage=storage):
         console.print(f"  [green]✓[/green] {line}")
 
     written = write_documents(settings, environment, blueprint)
@@ -323,19 +335,21 @@ def looker(slug: str, data_dir: DataDirOption = None) -> None:
 def _print_plan(result: Plan) -> None:
     table = Table(title=f"Plan — {result.environment_slug} → {result.project_id}")
     table.add_column("Action")
-    table.add_column("Dataset", style="cyan")
+    table.add_column("Resource", style="cyan")
     table.add_column("Why")
 
     styles = {
         ActionKind.CREATE_DATASET: "green",
         ActionKind.UPDATE_DATASET: "yellow",
+        ActionKind.CREATE_BUCKET: "green",
+        ActionKind.UPDATE_BUCKET: "yellow",
         ActionKind.NO_CHANGE: "dim",
     }
     for action in result.actions:
         style = styles[action.kind]
         table.add_row(
             f"[{style}]{action.kind.value}[/{style}]",
-            action.dataset_id,
+            action.target,
             "; ".join(action.reasons) or "—",
         )
     console.print(table)

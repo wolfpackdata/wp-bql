@@ -57,10 +57,14 @@ def test_doctor_passes_offline(seeded: Path) -> None:
     assert "ok" in result.output
 
 
-def test_plan_reports_four_creates_offline(seeded: Path) -> None:
+def test_plan_reports_every_dataset_and_the_bucket_offline(seeded: Path) -> None:
+    """Four datasets plus the landing bucket — the bucket is planned like any other resource,
+    which is the point: the most security-sensitive thing in the environment is not
+    provisioned outside the review everything else gets."""
     result = runner.invoke(app, ["plan", "acme", "--offline", "--data-dir", str(seeded)])
     assert result.exit_code == 0
-    assert "4 to create" in result.output
+    assert "5 to create" in result.output
+    assert "create-bucket" in result.output
 
 
 def test_apply_is_a_dry_run_unless_told_otherwise(seeded: Path) -> None:

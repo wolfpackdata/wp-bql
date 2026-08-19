@@ -51,3 +51,90 @@ class BigQueryGateway(Protocol):
     def check_permissions(self, permissions: list[str]) -> set[str]:
         """Return the subset of ``permissions`` the caller actually holds on the project."""
         ...
+
+
+# The four settings that are enforced rather than offered as blueprint choices. Each is a
+# way client data leaks or becomes unrecoverable, so none of them is a decision an operator
+# should be able to get wrong from a YAML file:
+#
+#   * uniform bucket-level access — per-object ACLs are a second, invisible permission
+#     system underneath IAM; with them on, a bucket whose IAM policy looks right can still
+#     be exposing an object.
+#   * public access prevention — a publicly readable bucket is the classic way client data
+#     leaks, and `enforced` makes it impossible to make one public later by accident.
+#   * object versioning — an overwritten delivery is otherwise gone, and "we keep your
+#     original file" has to survive a client re-uploading the same filename.
+ENFORCED_UNIFORM_BUCKET_LEVEL_ACCESS = True
+ENFORCED_PUBLIC_ACCESS_PREVENTION = "enforced"
+ENFORCED_VERSIONING = True
+
+
+@dataclass
+class BucketState:
+    """The observed or desired state of the landing bucket, in the fields this tool manages.
+
+    ``iam_bindings`` maps a role to its members, e.g.
+    ``{"roles/storage.objectAdmin": ["serviceAccount:bql-acme@..."]}``.
+    """
+
+    name: str
+    location: str
+    storage_class: str = "STANDARD"
+    labels: dict[str, str] = field(default_factory=dict)
+    uniform_bucket_level_access: bool = ENFORCED_UNIFORM_BUCKET_LEVEL_ACCESS
+    public_access_prevention: str = ENFORCED_PUBLIC_ACCESS_PREVENTION
+    versioning_enabled: bool = ENFORCED_VERSIONING
+    lifecycle_rules: list[dict[str, object]] = field(default_factory=list)
+    iam_bindings: dict[str, list[str]] = field(default_factory=dict)
+
+    @property
+    def is_secure(self) -> bool:
+        """True when all three enforced protections are in place."""
+        return (
+            self.uniform_bucket_level_access is ENFORCED_UNIFORM_BUCKET_LEVEL_ACCESS
+            and self.public_access_prevention == ENFORCED_PUBLIC_ACCESS_PREVENTION
+            and self.versioning_enabled is ENFORCED_VERSIONING
+        )
+
+    def insecure_settings(self) -> list[str]:
+        """Which enforced protections are missing, named for a human."""
+        missing: list[str] = []
+        if self.uniform_bucket_level_access is not ENFORCED_UNIFORM_BUCKET_LEVEL_ACCESS:
+            missing.append("uniform bucket-level access is off")
+        if self.public_access_prevention != ENFORCED_PUBLIC_ACCESS_PREVENTION:
+            missing.append(
+                f"public access prevention is {self.public_access_prevention!r}, not 'enforced'"
+            )
+        if self.versioning_enabled is not ENFORCED_VERSIONING:
+            missing.append("object versioning is off")
+        return missing
+
+
+@runtime_checkable
+class StorageGateway(Protocol):
+    """The Cloud Storage operations the planner and applier need.
+
+    Separate from :class:`BigQueryGateway` because it is a different service with different
+    permissions, and because a blueprint that declares no landing bucket should not need one.
+    """
+
+    @property
+    def project_id(self) -> str:
+        """The Google Cloud project this gateway is bound to."""
+        ...
+
+    def get_bucket(self, name: str) -> BucketState | None:
+        """Return the bucket's current state, or ``None`` if it does not exist."""
+        ...
+
+    def create_bucket(self, state: BucketState) -> None:
+        """Create the bucket with the given state, including its IAM bindings."""
+        ...
+
+    def update_bucket(self, state: BucketState) -> None:
+        """Update the managed fields of an existing bucket. Never removes what it did not add."""
+        ...
+
+    def check_permissions(self, permissions: list[str]) -> set[str]:
+        """Return the subset of ``permissions`` the caller holds on the project."""
+        ...
