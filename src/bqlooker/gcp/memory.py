@@ -9,6 +9,7 @@ after creation — so a plan that succeeds here is not obviously wrong against t
 from __future__ import annotations
 
 import copy
+from datetime import timedelta
 
 from ..errors import BqlError
 from .gateway import BucketState, DatasetState
@@ -146,3 +147,25 @@ class InMemoryStorageGateway:
     def check_permissions(self, permissions: list[str]) -> set[str]:
         self.calls.append(("check_permissions", ",".join(sorted(permissions))))
         return {permission for permission in permissions if permission in self._granted}
+
+    def sign_upload_url(
+        self, bucket: str, object_path: str, expires_in: timedelta, method: str = "PUT"
+    ) -> tuple[str, str]:
+        """A recognisably fake signed URL, so ``--offline`` can demonstrate the whole flow.
+
+        Deliberately not URL-shaped enough to be mistaken for a real one if it is pasted
+        somewhere: the point of the offline path is to show the operator what the command
+        does, not to hand them something that looks live and silently is not.
+        """
+        self.calls.append(("sign_upload_url", f"{bucket}/{object_path}"))
+        if bucket not in self._buckets:
+            raise BqlError(
+                f"Bucket {bucket!r} does not exist, so there is nowhere to upload to. "
+                "Run `bql apply` first."
+            )
+        seconds = int(expires_in.total_seconds())
+        return (
+            f"https://storage.googleapis.com/{bucket}/{object_path}"
+            f"?X-Goog-Signature=OFFLINE-NOT-A-REAL-SIGNATURE&X-Goog-Expires={seconds}",
+            "offline (nothing was signed)",
+        )

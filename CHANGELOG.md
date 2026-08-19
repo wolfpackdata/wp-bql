@@ -9,6 +9,35 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`bql upload-url <slug> <filename>`** — a V4 signed upload URL for one file into the
+  landing bucket (#12). The client needs no Google Cloud account, no login, and no permission
+  at all; the URL permits exactly one `PUT` to exactly one path, with no read and no listing.
+  Expiry defaults to 24 hours and is **rejected rather than clamped** past Google's seven-day
+  cap — silently shortening a link the operator told a client would last a fortnight is a
+  support call.
+- **Signing is keyless, and refuses to be otherwise.** It goes through the IAM `signBlob` API
+  via impersonated credentials, and `bql` **refuses to sign with a downloaded service-account
+  key even when one is available** — succeeding there would be worse than failing, because the
+  URL would work and nobody would notice the auth posture had been abandoned. The refusal runs
+  before anything else in the signing path, pinned by a structural test.
+- Plain user ADC **cannot** sign — a user credential has no signer, so there is nothing to
+  sign with. The error says so and names the fix: impersonate the engagement service account,
+  which must hold `roles/iam.serviceAccountTokenCreator` **on itself**. That is the reason for
+  the odd-looking self-grant in the bootstrap script.
+- Delivered objects land at `<client>/<source>/<YYYY>/<MM>/<DD>/<filename>`, so two deliveries
+  of `export.csv` a month apart are distinguishable before anyone resorts to comparing object
+  generations. Odd filenames are rejected rather than propagated into every table label and
+  manifest row that later references them.
+- The command prints the `curl` invocation alongside the URL, because **a bare signed PUT URL
+  is not clickable** — see the open decision below.
+
+### Known limitation
+
+"We send you a link" is not yet true end to end for a non-technical client. A signed PUT URL
+needs `curl` or a small upload page that posts to it, and only the first exists. `bql` now
+prints the exact `curl` command rather than leaving the operator to work it out, but whether
+to ship an upload page is an open product decision — see `docs/spec/04-client-onboarding.md`.
+
 - **Pre-flight covers the landing bucket** (#11). `bql doctor` probes the five Cloud Storage
   permissions as a set — every gap named in one run, matching the BigQuery probe — and
   inspects the bucket itself: an **incompatible bucket/dataset location fails**, an existing
