@@ -158,8 +158,15 @@ and this is separable from D13 above: the layer *names* are dbt's, the *toolchai
 adopted. First-party tooling genuinely leaves the gap open — `dbt init` does not create the
 staging/intermediate/marts folders, and `dbt-codegen` prints SQL to the terminal rather than
 writing files — but taking it on means a dependency, a `profiles.yml`, and a second system in a
-product whose stated v1 workflow is local Python transformation with loads to BigQuery. Laid
-out in [02-environment-blueprint.md](02-environment-blueprint.md).
+product whose stated v1 workflow is local Python transformation with loads to BigQuery.
+
+The design is now written up in [05-dbt-project-generation.md](05-dbt-project-generation.md),
+which settles the **layer mapping** as a committed contract while leaving the decision itself
+open. Two things have to be answered before the toolchain is adopted, and neither is
+technical: whether the pivot from local-Python transformation to in-warehouse ELT is
+deliberate — the transcript says transformation happens locally, and the transcript is this
+repo's source of truth — and **where dbt executes**, since the consultant's machine, a hosted
+Cloud Run job, and Dataform-in-BigQuery imply three different auth models.
 
 ---
 
@@ -170,5 +177,7 @@ out in [02-environment-blueprint.md](02-environment-blueprint.md).
 - [03-internal-wizard.md](03-internal-wizard.md) — stage one exactly as implemented, with the
   real command surface and the safety invariants the tests pin.
 - [04-client-onboarding.md](04-client-onboarding.md) — the stage-two design. Not yet built.
+- [05-dbt-project-generation.md](05-dbt-project-generation.md) — the blueprint ↔ dbt layer
+  mapping, settled; and the generator design around it, which is not.
 - [`docs/research/`](../research/) — the capability and prior-art research these decisions
   rest on.

@@ -442,6 +442,14 @@ unserved by first-party tooling. It is also a real cost: a toolchain dependency,
 workflow is transformation in local Python with loads to BigQuery. Deferred deliberately, and
 tracked in [01-product-overview.md](01-product-overview.md).
 
+**What is no longer open is the mapping.** If a transformation project is ever generated, the
+layers above bind to dbt's structure exactly one way, and
+[05-dbt-project-generation.md](05-dbt-project-generation.md) pins it: `raw` is a *source*
+declaration and dbt never writes to it; `staging` is `stg_<source>__<entity>s` as views;
+`intermediate` is `int_<entity>__<verb>`; `marts` are named by plain entity noun, subdivided by
+business domain, with no `fct_`/`dim_` prefixes. Settling that separately means the vocabulary
+decision made here does not have to be re-argued alongside the toolchain one.
+
 ### Migrating an environment provisioned under the old names
 
 No environment existed when this landed, so nothing needed migrating. If one turns up:
@@ -481,5 +489,7 @@ test pins this
 - [01-product-overview.md](01-product-overview.md) — why the product exists and the decision log.
 - [03-internal-wizard.md](03-internal-wizard.md) — how a blueprint becomes real datasets.
 - [04-client-onboarding.md](04-client-onboarding.md) — the stage-two client journey.
+- [05-dbt-project-generation.md](05-dbt-project-generation.md) — how these layers bind to a
+  generated dbt project.
 - [`prior-art-landscape.md`](../research/prior-art-landscape.md) — the dbt-standard finding
   in full, plus the buy-vs-build survey behind it.
