@@ -140,18 +140,27 @@ the build task commits to it (see [Open questions](#open-questions-for-the-resea
   version-pin, and redistribute.
 - **`dbt-bigquery` is the adapter**, sourced from the `dbt-adapters` monorepo — the standalone
   repository is archived.
-- **Apache-2.0 only.** dbt-core and dbt-bigquery are Apache-2.0. The dbt Fusion binary is
-  mixed Apache-2.0 / ELv2 / proprietary; `bql` may invoke dbt-core and must never redistribute
-  Fusion.
+- **Licensing is no longer a constraint.** dbt-core 1.12.2 and dbt-bigquery 1.12.0 are both
+  Apache-2.0, and as of dbt Core v2.0 (first alpha 2026-06-01) the Fusion-derived code moved
+  into the dbt-core repository under Apache-2.0 as well. The earlier warning about the Fusion
+  binary's mixed licensing is superseded. Pin `dbt-core>=1.12,<2` and `dbt-bigquery>=1.12,<2`
+  for **API stability**, not licensing: 2.x is a rebuilt engine still in beta, and there is no
+  dbt-bigquery 2.x line at all.
 - **dbt lives behind a seam**, exactly as Google access lives behind [`gcp/`](../../src/bqlooker/gcp/).
   A `bqlooker/dbt/` package isolates the import so the domain logic and its tests install and
   run with dbt absent, mirroring the `gcp` extra. A thin `DbtRunner` protocol has a real
   implementation and a **spy** for tests.
 
 > **Do not over-build the seam.** The `gcp` seam needs an in-memory fake because real calls
-> need credentials and network. dbt does not: `parse` and `compile` are cheap, offline and need
-> no BigQuery, and project *generation* is pure file output testable with golden files and no
+> need credentials and network. dbt needs less: `parse` runs offline and returns a full
+> manifest, and project *generation* is pure file output testable with golden files and no
 > runner at all. Build a fake dbt only if a concrete test actually needs one.
+
+> **The seam must not import dbt at module scope.** Installing dbt takes the environment from
+> 26 packages / 77 MB to 106 packages / 821 MB, dragging in Vertex AI, Dataproc, google-genai,
+> pandas, pyarrow and MetricFlow — none of which this product uses, and none of which
+> `dbt-bigquery` lets you opt out of. That is why the extra is optional, and why a stray
+> top-level import would quietly make it mandatory.
 
 ### Keyless auth — no key file, ever
 
@@ -234,12 +243,32 @@ Google Cloud state, so it needs no `--no-dry-run`.
 
 Runs the generated project through `dbtRunner`.
 
-- **Dry by default:** `parse` + `compile`, so the operator sees the compiled SQL and the DAG
-  without writing tables.
+**Three modes, not two — because `compile` is not an offline operation.** The BigQuery
+adapter opens a connection during `compile` to resolve relations, so it fails without
+credentials; `parse` and `ls` do not. This was verified first-hand, and it is the one place the
+`--offline` promise cannot be met in full:
+
+| Mode | Commands | Credentials | What the operator sees |
+| --- | --- | --- | --- |
+| `--offline` | `parse`, `ls` | **None** | The DAG, the node list, the dataset each model resolves to, every parse-time error |
+| Dry — the default | `parse`, `compile` | Yes, read-only | All of the above, plus the compiled SQL. Writes nothing. |
+| `--no-dry-run` | `build` | Yes | Models and tests run for real |
+
+- `--offline` must not promise compiled SQL. The offline manifest still carries the resolved
+  `database` / `schema` / `alias` per node, which is the check that matters most.
 - `--no-dry-run` runs `dbt build` — models and tests — for real.
+- `--empty` is **not** a dry run and must not be offered as one: it limits refs and sources to
+  zero rows but still executes the model SQL against BigQuery. It is a cheap real run.
 - `--select` / `--exclude` pass through to dbt's node selection.
-- Renders the structured result as a Rich table: nodes run, models built per layer, tests
-  passed and failed — the same reporting altitude as `bql plan` and `bql apply`.
+- Renders the results as a Rich table: nodes run, models built per layer, tests passed and
+  failed — the same reporting altitude as `bql plan` and `bql apply`. **Read `success` and
+  `exception` from `dbtRunnerResult`, but read everything displayed from
+  `target/run_results.json` and `target/manifest.json`** — dbt documents the in-memory result
+  objects as uncontracted and liable to change between versions, while the JSON artifacts are
+  versioned.
+- Filters the "unused configuration paths" warning that a freshly generated project always
+  emits for its empty `intermediate/` folder, or the first run of every new project looks like
+  it failed.
 - Exits non-zero on a failed model or test, so it is usable in a scheduled runner later.
 
 ---
@@ -274,19 +303,35 @@ src/bqlooker/
 - A **real** end-to-end `dbt build` against a live Wolfpack project is an acceptance check run
   by hand, not part of the credential-free gate.
 
-## Open questions for the research task
+## Mechanism questions — closed
 
-1. The current `dbtRunner` import path and result shape on the version we would pin.
-2. Whether `dbt-bigquery`'s `impersonate_service_account` composes with ADC source credentials
-   with no key file, and whether it needs a `project` / `execution_project` split.
-3. What the dry path can actually be — `parse`, `compile`, `--empty` — and which of those touch
-   BigQuery.
-4. The dbt-core / dbt-bigquery version floor that stays Apache-2.0.
-5. Whether `dbt-core` installs as an optional extra without dragging conflicting pins into the
-   base install.
-6. Whether to emit a **Dataform** project as a second target for BigQuery-only clients — the
-   research flags it as structurally identical and cheaper than Composer. Deferred; see the
-   recommendation to pick one emitter for v1.
+All six are answered in
+[`docs/research/dbt-from-python.md`](../research/dbt-from-python.md) (2026-08-19), verified
+against a real install rather than documentation:
+
+| Question | Answer |
+| --- | --- |
+| `dbtRunner` import path and result shape | `from dbt.cli.main import dbtRunner, dbtRunnerResult`; result has `success`, `exception`, `result`. Stable on 1.12.2. |
+| Does `impersonate_service_account` work keylessly? | Yes — a first-class `BigQueryCredentials` field, independent of `method`, implemented with `google.auth.impersonated_credentials`. **The current docs page does not mention it; the adapter source is authoritative.** |
+| What can the dry path be? | `parse` and `ls` offline; `compile` **needs credentials**; `--empty` still hits the warehouse. See the three-mode table above. |
+| Apache-2.0 version floor | Moot — everything relevant is Apache-2.0 since dbt Core v2.0. Pin for API stability instead. |
+| Does it install as an optional extra? | Yes, no conflicts with `bqlooker[gcp]` — but it is a 10× footprint increase. |
+| Does `+schema:` produce the right dataset ids? | Verified: target `acme` + `+schema: staging` → `acme_staging`. |
+
+Two things the research could **not** close, both requiring live credentials or a decision:
+
+1. **Whether the impersonated credentials actually resolve** against a real client project with
+   `roles/iam.serviceAccountTokenCreator` and nothing more. That is the QA task.
+2. **Whether to emit a Dataform project** as a second target for BigQuery-only clients.
+   Deferred; see the recommendation to pick one emitter for v1.
+
+## Two things the generated project must set
+
+- `send_anonymous_usage_stats: False` in `dbt_project.yml`. dbt-core bundles `snowplow-tracker`
+  and reports usage by default; "we installed something that phones home" is not a sentence
+  worth having to say during a client security review.
+- `maximum_bytes_billed` in `profiles.yml`. It is a native dbt-bigquery credential field, so the
+  cost guardrail does not have to be invented — only chosen.
 
 ---
 
@@ -297,5 +342,7 @@ src/bqlooker/
 - [02-environment-blueprint.md](02-environment-blueprint.md) — the layer definitions this
   mapping binds to, and the landing bucket that fills `raw`.
 - [03-internal-wizard.md](03-internal-wizard.md) — the command surface these two commands join.
+- [`dbt-from-python.md`](../research/dbt-from-python.md) — the mechanism verified first-hand:
+  `dbtRunner`, the offline/dry/real split, keyless impersonation, and what the install costs.
 - [`prior-art-landscape.md`](../research/prior-art-landscape.md) — the adopt-dbt verdict and
-  the licensing survey behind it.
+  the licensing survey behind it, whose Fusion warning this supersedes.
