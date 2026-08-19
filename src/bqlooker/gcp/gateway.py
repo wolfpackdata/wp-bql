@@ -138,3 +138,34 @@ class StorageGateway(Protocol):
     def check_permissions(self, permissions: list[str]) -> set[str]:
         """Return the subset of ``permissions`` the caller holds on the project."""
         ...
+
+
+# The multi-regions BigQuery and Cloud Storage share, mapped to the regional prefixes each
+# one contains. A load job requires the bucket and the dataset to be co-located: identical
+# locations always work, and a region inside a multi-region works with a dataset in that
+# multi-region. Anything else fails at load time, after both resources exist and when
+# neither location can still be changed.
+MULTI_REGION_MEMBERS = {
+    "US": ("us-", "us"),
+    "EU": ("europe-", "eu"),
+}
+
+
+def locations_compatible(bucket_location: str, dataset_location: str) -> bool:
+    """Can a load job read from a bucket here into a dataset there?
+
+    Deliberately conservative: it returns True only for the two cases Google documents as
+    co-located. A false "incompatible" costs a question; a false "compatible" costs an
+    environment that can never ingest anything, discovered after both resources exist.
+    """
+    bucket = (bucket_location or "").strip().lower()
+    dataset = (dataset_location or "").strip().lower()
+    if not bucket or not dataset:
+        return True  # nothing to compare yet; the caller has bigger problems
+    if bucket == dataset:
+        return True
+
+    for multi_region, prefixes in MULTI_REGION_MEMBERS.items():
+        if dataset == multi_region.lower():
+            return bucket.startswith(prefixes[0]) or bucket == prefixes[1]
+    return False
