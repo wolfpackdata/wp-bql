@@ -200,6 +200,58 @@ def test_upload_url_rejects_an_expiry_beyond_googles_cap(seeded: Path) -> None:
     assert result.exit_code != 0
 
 
+def test_load_is_a_dry_run_unless_told_otherwise(seeded: Path) -> None:
+    result = runner.invoke(
+        app,
+        [
+            "load",
+            "acme",
+            "acme-corp/shopify/2026/08/19/q3-orders.csv",
+            "--offline",
+            "--data-dir",
+            str(seeded),
+        ],
+    )
+    assert result.exit_code == 0
+    flat = _unwrapped(result.output)
+    assert "acme_raw.q3_orders" in flat
+    assert "WRITE_APPEND" in flat
+    assert "Thiswasadryrun.Nothingwasloaded." in flat
+
+
+def test_load_records_the_source_object_in_the_manifest(seeded: Path) -> None:
+    result = runner.invoke(
+        app,
+        [
+            "load",
+            "acme",
+            "acme-corp/shopify/2026/08/19/q3-orders.csv",
+            "--offline",
+            "--no-dry-run",
+            "--data-dir",
+            str(seeded),
+        ],
+    )
+    assert result.exit_code == 0
+    assert "bql_load_manifest" in _unwrapped(result.output)
+
+
+def test_load_refuses_a_file_whose_format_it_cannot_tell(seeded: Path) -> None:
+    """Guessing would produce a load that succeeds and writes nonsense into raw."""
+    result = runner.invoke(
+        app,
+        [
+            "load",
+            "acme",
+            "acme-corp/x/2026/08/19/export.dat",
+            "--offline",
+            "--data-dir",
+            str(seeded),
+        ],
+    )
+    assert result.exit_code != 0
+
+
 def _unwrapped(output: str) -> str:
     """Panel output with box drawing and line wrapping stripped out.
 

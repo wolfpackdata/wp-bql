@@ -11,7 +11,7 @@ from typing import Any
 
 from ..errors import BqlError, GoogleCloudUnavailable
 from .auth import DEFAULT_SCOPES, resolve_credentials
-from .gateway import DatasetState
+from .gateway import DatasetState, LoadOutcome
 
 # The managed fields — the only ones this tool will ever overwrite on an existing dataset.
 # Anything else a human set in the console is left alone.
@@ -97,6 +97,69 @@ class BigQueryGateway:
             )
             for entry in state.access_entries
         ]
+
+    # ---- loading ---------------------------------------------------------------------
+
+    def load_table_from_uri(
+        self,
+        dataset_id: str,
+        table_id: str,
+        source_uri: str,
+        source_format: str,
+        write_disposition: str,
+        labels: dict[str, str],
+    ) -> LoadOutcome:
+        """Load one Cloud Storage object into a raw table and label it with its provenance.
+
+        Schema is auto-detected. Raw is defined as the source data exactly as supplied, so
+        imposing a schema here would be the first edit to a layer that is supposed to have
+        none — a wrong column type belongs in staging, where fixing it is cheap and visible.
+        """
+        job_config = self._bigquery.LoadJobConfig(
+            source_format=source_format,
+            write_disposition=write_disposition,
+            autodetect=True,
+            labels=dict(labels),
+        )
+        if source_format == "CSV":
+            job_config.skip_leading_rows = 1
+
+        destination = f"{self._project_id}.{dataset_id}.{table_id}"
+        job = self._client.load_table_from_uri(source_uri, destination, job_config=job_config)
+        job.result()  # block: a manifest row written before the load finished would be a lie
+
+        # Label the table as well as the job. The job's labels are only visible to someone
+        # who goes looking through job history; the table's are next to the data.
+        table = self._client.get_table(destination)
+        table.labels = {**(table.labels or {}), **labels}
+        self._client.update_table(table, ["labels"])
+
+        return LoadOutcome(job_id=str(job.job_id), row_count=int(job.output_rows or 0))
+
+    def append_rows(
+        self,
+        dataset_id: str,
+        table_id: str,
+        schema: tuple[tuple[str, str], ...],
+        rows: list[dict[str, object]],
+    ) -> None:
+        """Append rows, creating the table from ``schema`` when it does not exist yet."""
+        from google.api_core import exceptions as api_exceptions
+
+        destination = f"{self._project_id}.{dataset_id}.{table_id}"
+        fields = [self._bigquery.SchemaField(name, kind) for name, kind in schema]
+
+        try:
+            self._client.get_table(destination)
+        except api_exceptions.NotFound:
+            self._client.create_table(self._bigquery.Table(destination, schema=fields))
+
+        errors = self._client.insert_rows_json(destination, rows)
+        if errors:
+            raise BqlError(
+                f"Could not write the load manifest to {destination}: {errors}. The data loaded, "
+                "but its provenance was not recorded — re-run to record it."
+            )
 
     # ---- permissions -----------------------------------------------------------------
 

@@ -8,7 +8,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
+
+if TYPE_CHECKING:  # pragma: no cover - import cycle: loading imports nothing from gcp
+    from ..loading import ObjectInfo
+
+
+@dataclass
+class LoadOutcome:
+    """What a load job actually did, as far as the audit trail is concerned."""
+
+    job_id: str
+    row_count: int
 
 
 @dataclass
@@ -51,6 +62,28 @@ class BigQueryGateway(Protocol):
 
     def check_permissions(self, permissions: list[str]) -> set[str]:
         """Return the subset of ``permissions`` the caller actually holds on the project."""
+        ...
+
+    def load_table_from_uri(
+        self,
+        dataset_id: str,
+        table_id: str,
+        source_uri: str,
+        source_format: str,
+        write_disposition: str,
+        labels: dict[str, str],
+    ) -> LoadOutcome:
+        """Load one Cloud Storage object into a raw table, returning the job id and row count."""
+        ...
+
+    def append_rows(
+        self,
+        dataset_id: str,
+        table_id: str,
+        schema: tuple[tuple[str, str], ...],
+        rows: list[dict[str, object]],
+    ) -> None:
+        """Append rows to a table, creating it from ``schema`` if it does not exist."""
         ...
 
 
@@ -138,6 +171,15 @@ class StorageGateway(Protocol):
 
     def check_permissions(self, permissions: list[str]) -> set[str]:
         """Return the subset of ``permissions`` the caller holds on the project."""
+        ...
+
+    def get_object(self, bucket: str, object_path: str) -> ObjectInfo | None:
+        """What Cloud Storage knows about one delivered object, or ``None`` if absent.
+
+        The **generation** is the field that matters: two deliveries can share a path, and
+        with versioning on both still exist, so the generation is the only thing that tells
+        them apart.
+        """
         ...
 
     def sign_upload_url(
