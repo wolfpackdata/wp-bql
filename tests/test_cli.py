@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import re
 from pathlib import Path
 
 import pytest
@@ -157,3 +158,52 @@ def test_forcing_utf8_output_survives_a_stream_that_cannot_reconfigure(
     monkeypatch.setattr("sys.stdout", io.StringIO())
     monkeypatch.setattr("sys.stderr", io.StringIO())
     _force_utf8_output()  # must not raise on a stream with no reconfigure()
+
+
+def test_upload_url_prints_a_link_and_the_command_that_uses_it(seeded: Path) -> None:
+    result = runner.invoke(
+        app,
+        [
+            "upload-url",
+            "acme",
+            "q3-orders.csv",
+            "--source",
+            "shopify",
+            "--offline",
+            "--data-dir",
+            str(seeded),
+        ],
+    )
+    assert result.exit_code == 0
+    assert "q3-orders.csv" in result.output
+    assert "curl -X PUT" in result.output
+    # The offline signature must be recognisably fake, so a demonstration URL is never
+    # mistaken for a live one. Rich wraps the URL inside a panel, so compare against the
+    # output with the box drawing and wrapping removed rather than against raw lines.
+    assert "OFFLINE-NOT-A-REAL-SIGNATURE" in _unwrapped(result.output)
+
+
+def test_upload_url_rejects_an_expiry_beyond_googles_cap(seeded: Path) -> None:
+    result = runner.invoke(
+        app,
+        [
+            "upload-url",
+            "acme",
+            "a.csv",
+            "--expires-minutes",
+            "20000",
+            "--offline",
+            "--data-dir",
+            str(seeded),
+        ],
+    )
+    assert result.exit_code != 0
+
+
+def _unwrapped(output: str) -> str:
+    """Panel output with box drawing and line wrapping stripped out.
+
+    Rich breaks a long URL across several bordered lines, so asserting on a substring of
+    one line means asserting on whatever terminal width the test happened to run at.
+    """
+    return re.sub(r"[\s│─┌┐└┘]+", "", output)

@@ -7,6 +7,7 @@ Two implementations exist: :mod:`bqlooker.gcp.bigquery` (real) and
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Protocol, runtime_checkable
 
 
@@ -137,6 +138,16 @@ class StorageGateway(Protocol):
 
     def check_permissions(self, permissions: list[str]) -> set[str]:
         """Return the subset of ``permissions`` the caller holds on the project."""
+        ...
+
+    def sign_upload_url(
+        self, bucket: str, object_path: str, expires_in: timedelta, method: str = "PUT"
+    ) -> tuple[str, str]:
+        """A V4 signed URL that permits one upload to one path, and the identity that signed.
+
+        Must be keyless. An implementation that reaches for a downloaded service-account key
+        is a policy violation, not a fallback — see ``bqlooker.ingest``.
+        """
         ...
 
 

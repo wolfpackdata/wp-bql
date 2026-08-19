@@ -11,9 +11,10 @@ removes an IAM binding or a label it did not add, and it never turns versioning 
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
-from ..errors import BqlError, GoogleCloudUnavailable
+from ..errors import BqlError, GoogleCloudUnavailable, PreflightError
 from .auth import DEFAULT_SCOPES, resolve_credentials
 from .gateway import (
     ENFORCED_PUBLIC_ACCESS_PREVENTION,
@@ -182,3 +183,72 @@ class StorageGateway:
         )
         response = client.test_iam_permissions(request=request)
         return set(response.permissions)
+
+    # ---- signing ---------------------------------------------------------------------
+
+    def sign_upload_url(
+        self, bucket: str, object_path: str, expires_in: timedelta, method: str = "PUT"
+    ) -> tuple[str, str]:
+        """Sign a V4 upload URL without a key file, via the IAM ``signBlob`` API.
+
+        Signing needs a private key. There are exactly two ways to get one, and this method
+        supports only the second:
+
+        * **A downloaded service-account key.** Refused outright below. Google's own ranking
+          puts downloaded keys last on non-repudiation grounds — an audit log cannot tell who
+          used a key — and org policy blocks their creation by default for organizations
+          created on or after 2024-05-03, so a key-based flow would not onboard at many
+          clients anyway.
+        * **Impersonation.** ``google.auth.impersonated_credentials`` implements
+          ``sign_bytes`` by calling IAM ``signBlob``, so Google holds the key and the call is
+          attributable to both the human and the service account. This is what
+          ``BQL_IMPERSONATE_SERVICE_ACCOUNT`` is for.
+
+        The consequence worth stating plainly: **plain user ADC cannot sign.** A user
+        credential has no ``signer_email`` and no ``sign_bytes``, so there is nothing to sign
+        with. That is not a gap in this implementation — it is why the bootstrap script
+        grants the engagement service account ``roles/iam.serviceAccountTokenCreator`` on
+        itself.
+        """
+        self._refuse_to_sign_with_a_key_file()
+
+        credentials = self._client._credentials
+        if not hasattr(credentials, "signer_email") or not hasattr(credentials, "sign_bytes"):
+            raise PreflightError(
+                "These credentials cannot sign a URL. Signing requires a service account, and "
+                "a signed-in user account is not one.\n"
+                "  Set BQL_IMPERSONATE_SERVICE_ACCOUNT to the engagement service account, and "
+                "make sure it holds roles/iam.serviceAccountTokenCreator ON ITSELF — that "
+                "self-grant is what lets Google sign on its behalf without a key file. It is "
+                "step 6 of the bootstrap script in docs/spec/04-client-onboarding.md."
+            )
+
+        blob = self._client.bucket(bucket).blob(object_path)
+        url = blob.generate_signed_url(
+            version="v4",
+            expiration=expires_in,
+            method=method,
+            credentials=credentials,
+        )
+        return url, str(credentials.signer_email)
+
+    def _refuse_to_sign_with_a_key_file(self) -> None:
+        """Fail rather than sign with a downloaded key, even when one is available.
+
+        Succeeding here would be worse than failing: the URL would work, so nobody would
+        notice that the product's stated auth posture had been quietly abandoned.
+        """
+        try:
+            from google.oauth2 import service_account
+        except ImportError:  # pragma: no cover - exercised only without the gcp extra
+            return
+
+        if isinstance(self._client._credentials, service_account.Credentials):
+            raise PreflightError(
+                "Refusing to sign an upload URL with a downloaded service-account key.\n"
+                "  These credentials carry a private key, which means an audit log cannot "
+                "show who used it. `bql` signs through the IAM signBlob API instead.\n"
+                "  Unset GOOGLE_APPLICATION_CREDENTIALS, run `gcloud auth "
+                "application-default login`, and set BQL_IMPERSONATE_SERVICE_ACCOUNT to the "
+                "engagement service account."
+            )

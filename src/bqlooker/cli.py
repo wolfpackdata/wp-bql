@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -23,8 +24,9 @@ from .config import Settings
 from .docgen import write_documents
 from .environment import Environment
 from .errors import BqlError
-from .gcp.gateway import BigQueryGateway, StorageGateway
+from .gcp.gateway import BigQueryGateway, BucketState, StorageGateway
 from .gcp.memory import InMemoryBigQueryGateway, InMemoryStorageGateway
+from .ingest import SignedUpload, object_path, resolve_expiry
 from .looker import build_datasource_url
 from .plan import ActionKind, Plan, apply_plan, build_plan
 from .preflight import Severity, run_preflight
@@ -96,10 +98,23 @@ def _gateway(project_id: str, offline: bool, settings: Settings) -> BigQueryGate
     return gateway
 
 
-def _storage(project_id: str, offline: bool, settings: Settings) -> StorageGateway:
-    """The Cloud Storage counterpart of :func:`_gateway`, for the landing bucket."""
+def _storage(
+    project_id: str,
+    offline: bool,
+    settings: Settings,
+    seed: BucketState | None = None,
+) -> StorageGateway:
+    """The Cloud Storage counterpart of :func:`_gateway`, for the landing bucket.
+
+    ``seed`` pre-populates the offline gateway with a bucket. Commands that *read* state —
+    plan, apply, doctor — must never use it: their whole job is to report what is missing,
+    and an offline run that pretends the bucket already exists would report nothing to do.
+    Commands that act on a bucket assumed to exist, like issuing an upload URL, need it, or
+    their offline path can only ever produce "run apply first".
+    """
     if offline:
-        return InMemoryStorageGateway(project_id=project_id)
+        buckets = {seed.name: seed} if seed is not None else None
+        return InMemoryStorageGateway(project_id=project_id, buckets=buckets)
 
     from .gcp.storage import StorageGateway as RealStorageGateway
 
@@ -282,6 +297,70 @@ def apply(
     console.print("\nDocumentation regenerated:")
     for path in written:
         console.print(f"  {path}")
+
+
+@app.command(name="upload-url")
+def upload_url(
+    slug: str,
+    filename: Annotated[str, typer.Argument(help="The file the client will send, by name.")],
+    source: Annotated[
+        str, typer.Option("--source", help="Which system the data comes from; groups the path.")
+    ] = "manual",
+    expires_minutes: Annotated[
+        int | None,
+        typer.Option("--expires-minutes", help="How long the link stays valid. Default 24 hours."),
+    ] = None,
+    offline: OfflineOption = False,
+    data_dir: DataDirOption = None,
+) -> None:
+    """Issue a signed upload URL for one file into this environment's landing bucket.
+
+    The client needs no Google Cloud account, no login, and no permission at all. The URL
+    permits exactly one upload to exactly one path — no read, no listing, nothing else.
+    """
+    settings = _settings(data_dir)
+    environment = Environment.load(settings, slug)
+    blueprint = environment.load_blueprint()
+
+    spec = environment.desired_bucket(blueprint)
+    if spec is None:
+        console.print(
+            f"[yellow]Blueprint {blueprint.name!r} declares no landing bucket[/yellow], so there "
+            "is nowhere to upload to. Add a `landing_bucket` block to the blueprint."
+        )
+        raise typer.Exit(code=1)
+
+    storage = _storage(
+        environment.project_id,
+        offline,
+        settings,
+        seed=BucketState(name=spec.name, location=spec.location),
+    )
+    path = object_path(environment, filename, source=source)
+    expiry = resolve_expiry(expires_minutes)
+
+    url, signer = storage.sign_upload_url(spec.name, path, expiry)
+    upload = SignedUpload(
+        url=url,
+        bucket=spec.name,
+        object_path=path,
+        method="PUT",
+        expires_at=datetime.now().astimezone() + expiry,
+        signed_by=signer,
+    )
+
+    console.print(
+        Panel(
+            f"{upload.url}\n\n"
+            f"[dim]Lands at[/dim]  {upload.gcs_uri}\n"
+            f"[dim]Valid until[/dim]  {upload.expires_at:%Y-%m-%d %I:%M %p %Z}\n"
+            f"[dim]Signed by[/dim]  {upload.signed_by}\n\n"
+            "[bold]This link is not clickable.[/bold] Uploading to it takes:\n"
+            f"  {upload.curl_command()}",
+            title=f"Upload URL — {filename}",
+            border_style="cyan",
+        )
+    )
 
 
 @app.command()
