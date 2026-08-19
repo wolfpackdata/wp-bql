@@ -278,6 +278,42 @@ def test_dbt_init_does_not_generate_a_staging_model_for_our_own_manifest(
     assert not list(staging.rglob("*bql_load_manifest*"))
 
 
+def test_dbt_build_without_a_generated_project_says_to_init_first(seeded: Path) -> None:
+    result = runner.invoke(app, ["dbt", "build", "acme", "--offline", "--data-dir", str(seeded)])
+    assert result.exit_code == 1
+    assert "bql dbt init acme" in _unwrapped(result.output).replace(
+        "bqldbtinitacme", "bql dbt init acme"
+    )
+
+
+def test_dbt_build_without_the_dbt_extra_fails_with_an_instruction(
+    seeded: Path, tmp_path: Path
+) -> None:
+    """The `dbt` extra is optional because installing it is a measured 10x footprint increase.
+    Its absence has to read as an instruction rather than an ImportError traceback — and carry
+    exit code 3, the same as the `gcp` extra, so a script can tell "not installed" apart from
+    "the build failed".
+
+    dbt is deliberately absent from the dev extra, so this is the path CI exercises.
+    """
+    from bqlooker.dbt.dbt_core import DbtUnavailable
+
+    out = tmp_path / "generated"
+    runner.invoke(
+        app, ["dbt", "init", "acme", "--offline", "--output", str(out), "--data-dir", str(seeded)]
+    )
+    result = runner.invoke(
+        app,
+        ["dbt", "build", "acme", "--offline", "--project-dir", str(out), "--data-dir", str(seeded)],
+    )
+
+    assert isinstance(result.exception, DbtUnavailable)
+    assert result.exception.exit_code == 3
+    message = str(result.exception)
+    assert 'pip install -e ".[dbt]"' in message
+    assert "large install" in message
+
+
 def _unwrapped(output: str) -> str:
     """Panel output with box drawing and line wrapping stripped out.
 

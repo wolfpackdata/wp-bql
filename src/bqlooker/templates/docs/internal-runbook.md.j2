@@ -93,6 +93,11 @@ bql upload-url {{ env.slug }} their-export.csv --source their-system
 # Load a delivered object into raw, recording where it came from
 bql load {{ env.slug }} <object-path> --no-dry-run
 
+# Generate the dbt project for this environment, then run it
+bql dbt init {{ env.slug }}
+bql dbt build {{ env.slug }}                  # parse + compile, writes nothing
+bql dbt build {{ env.slug }} --no-dry-run     # models and tests, for real
+
 # Regenerate this runbook and the client authorization guide
 bql docs {{ env.slug }}
 ```
@@ -106,6 +111,20 @@ bql docs {{ env.slug }}
 | Load job fails on location | Bucket and dataset are in incompatible locations | Neither location can be changed. Create a co-located bucket and copy the objects across |
 | Dataset exists in the wrong location | Someone created it by hand in a different region | Locations are immutable. Delete the dataset by hand and re-apply, or change the environment's location |
 | Plan shows changes every run | A field is being set outside this tool | Compare `bql plan {{ env.slug }}` output against the console; the plan lists its reasons per dataset |
+
+## Transformation layer
+
+`bql dbt init {{ env.slug }}` generates a dbt project bound to this environment, with sources
+declared against {% if landing_dataset %}`{{ landing_dataset.dataset_id }}`{% else %}the raw dataset{% endif %} and a 1:1 staging stub per raw table.
+`bql dbt build {{ env.slug }}` runs it — parse and compile by default, writing nothing.
+
+Two things worth knowing before the first run:
+
+- **The `intermediate` and `marts` folders start empty, and that is normal.** How full they
+  get is a property of the engagement, not of the standard.
+- **`profiles.yml` is keyless and lives in the data directory, not the repo.** It uses ADC,
+  and impersonates the engagement service account on client work. `bql` will not write a key
+  file, and dbt does not need one.
 
 ## Open items
 

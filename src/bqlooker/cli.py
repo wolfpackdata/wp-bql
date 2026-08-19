@@ -23,6 +23,8 @@ from .blueprint import list_builtin_blueprints, load_blueprint
 from .collect import plan_collection
 from .config import Settings
 from .dbt import generate_project
+from .dbt.runner import DbtOutcome
+from .dbt.runner import run as dbt_run
 from .docgen import write_documents
 from .environment import Environment
 from .errors import BqlError
@@ -406,6 +408,113 @@ def dbt_init(
             border_style="cyan",
         )
     )
+
+
+@dbt_app.command(name="build")
+def dbt_build(
+    slug: str,
+    select: Annotated[
+        str, typer.Option("--select", help="Pass through to dbt's node selection.")
+    ] = "",
+    exclude: Annotated[str, typer.Option("--exclude", help="Pass through to dbt.")] = "",
+    project_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--project-dir", help="Where the generated project is. Defaults to the data dir."
+        ),
+    ] = None,
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run/--no-dry-run",
+            help="Dry run by default: parse and compile, writing nothing.",
+        ),
+    ] = True,
+    offline: OfflineOption = False,
+    data_dir: DataDirOption = None,
+) -> None:
+    """Run the generated dbt project and report what it did.
+
+    Three modes, because `dbt compile` is not an offline operation — the BigQuery adapter
+    opens a connection to resolve relations, so it needs credentials even though it writes
+    nothing:
+
+    \b
+      --offline      parse         no credentials. The DAG and where each model lands.
+      (default)      parse + compile   read-only. The above, plus the compiled SQL.
+      --no-dry-run   build         models and tests, for real.
+    """
+    settings = _settings(data_dir)
+    environment = Environment.load(settings, slug)
+
+    root = Path(project_dir) if project_dir else settings.data_dir / "dbt" / environment.slug
+    if not (root / "dbt_project.yml").exists():
+        console.print(
+            f"[red]No dbt project at[/red] {root}\n"
+            f"Generate one first:  [bold]bql dbt init {slug}[/bold]"
+        )
+        raise typer.Exit(code=1)
+
+    mode = "offline" if offline else ("dry" if dry_run else "real")
+
+    from .dbt.dbt_core import DbtCoreRunner
+
+    outcome = dbt_run(DbtCoreRunner(), root, mode, select=select, exclude=exclude)
+    _print_dbt_outcome(outcome, slug, root)
+
+    if not outcome.success:
+        raise typer.Exit(code=2)
+
+
+def _print_dbt_outcome(outcome: DbtOutcome, slug: str, root: Path) -> None:
+    """Report from the JSON artifacts dbt wrote, not from its log output."""
+    table = Table(title=f"dbt {outcome.mode} — {slug}")
+    table.add_column("Layer")
+    table.add_column("Node", style="cyan")
+    table.add_column("Type")
+    table.add_column("Status")
+    styles = {"success": "green", "pass": "green", "parsed": "dim", "skipped": "yellow"}
+    for node in outcome.nodes:
+        style = "red" if node.failed else styles.get(node.status, "white")
+        table.add_row(
+            node.layer, node.name, node.resource_type, f"[{style}]{node.status}[/{style}]"
+        )
+
+    if outcome.nodes:
+        console.print(table)
+    else:
+        console.print(
+            "[yellow]The project has no models yet.[/yellow] `bql dbt init` writes the "
+            "structure and staging stubs; the intermediate and marts layers start empty, which "
+            "is normal — how full they get is a property of the engagement."
+        )
+
+    per_layer = outcome.models_by_layer()
+    if per_layer:
+        console.print(
+            "[bold]models:[/bold] "
+            + ", ".join(f"{count} in {layer}" for layer, count in sorted(per_layer.items()))
+        )
+
+    for node in outcome.failures:
+        console.print(f"[red]{node.name}[/red]: {node.message or node.status}")
+    if outcome.error:
+        console.print(f"[red]dbt error:[/red] {outcome.error}")
+
+    if outcome.success and outcome.mode == "offline":
+        console.print(
+            "[dim]Offline: parsed only. Compiled SQL needs credentials — the BigQuery "
+            "adapter connects to resolve relations even when compiling.[/dim]"
+        )
+    elif outcome.success and outcome.mode == "dry":
+        console.print(
+            Panel(
+                "This was a [bold]dry run[/bold]. Nothing was written to BigQuery.\n"
+                f"Compiled SQL is in {root / 'target' / 'compiled'}\n"
+                f"To build for real:  [bold]bql dbt build {slug} --no-dry-run[/bold]",
+                border_style="yellow",
+            )
+        )
 
 
 @app.command(name="collect")
