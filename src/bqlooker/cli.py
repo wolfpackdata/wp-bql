@@ -20,6 +20,7 @@ from rich.table import Table
 
 from . import __version__
 from .blueprint import list_builtin_blueprints, load_blueprint
+from .collect import plan_collection
 from .config import Settings
 from .docgen import write_documents
 from .environment import Environment
@@ -38,6 +39,7 @@ from .loading import (
     validate_table_name,
 )
 from .looker import build_datasource_url
+from .naming import normalize_label_value
 from .plan import ActionKind, Plan, apply_plan, build_plan
 from .preflight import Severity, run_preflight
 from .wizard import run_wizard
@@ -336,6 +338,122 @@ def apply(
     console.print("\nDocumentation regenerated:")
     for path in written:
         console.print(f"  {path}")
+
+
+@app.command(name="collect")
+def collect(
+    slug: str,
+    source_name: Annotated[
+        str | None,
+        typer.Option("--source", help="Collect from one named source instead of all of them."),
+    ] = None,
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run/--no-dry-run",
+            help="Dry run by default. Pass --no-dry-run to actually copy files.",
+        ),
+    ] = True,
+    data_dir: DataDirOption = None,
+) -> None:
+    """Collect files from the client's own FTP/SFTP server into the landing bucket.
+
+    Nothing is pushed to us and we host nothing: the client hosts the files and issues
+    credentials, which live in Secret Manager in their own project and are read only for the
+    duration of a connection. Re-running is safe — a file already collected is skipped.
+
+    There is no `--offline` here on purpose. Every part of this command is a conversation with
+    somebody else's server, and a fake one would demonstrate nothing worth seeing.
+    """
+    settings = _settings(data_dir)
+    environment = Environment.load(settings, slug)
+    blueprint = environment.load_blueprint()
+
+    spec = environment.desired_bucket(blueprint)
+    if spec is None:
+        console.print(
+            f"[yellow]Blueprint {blueprint.name!r} declares no landing bucket[/yellow], so there "
+            "is nowhere to collect into."
+        )
+        raise typer.Exit(code=1)
+
+    sources = environment.transfer_sources
+    if source_name:
+        sources = [s for s in sources if s.name == source_name]
+        if not sources:
+            known = ", ".join(t.name for t in environment.transfer_sources) or "none configured"
+            console.print(f"[red]No source named {source_name!r}.[/red] Known: {known}")
+            raise typer.Exit(code=1)
+    if not sources:
+        console.print(
+            f"Environment [cyan]{slug}[/cyan] has no transfer sources configured. Add one to "
+            f"{environment.path_in(settings)} under [cyan]transfer_sources[/cyan]."
+        )
+        return
+
+    from .gcp.secrets import SecretManagerGateway
+    from .gcp.transfer import open_transfer
+
+    storage = _storage(environment.project_id, offline=False, settings=settings)
+    secrets = SecretManagerGateway(settings.impersonate_service_account)
+    client_or_slug = environment.client_name or environment.slug
+
+    for source in sources:
+        # Before a credential is fetched, not after: a source whose transport we would refuse
+        # must never cause the secret to be read at all.
+        source.check_usable()
+        if not source.is_encrypted:
+            console.print(
+                f"[yellow]{source.name}: using plain FTP[/yellow] — the credential and the "
+                "client's data cross the network unencrypted. This source opted in explicitly."
+            )
+
+        prefix = f"{normalize_label_value(client_or_slug) or client_or_slug}/{source.name}/"
+        already = storage.list_object_sizes(spec.name, prefix)
+
+        credential = secrets.access(source.credential_secret)
+        with open_transfer(source, credential) as remote:
+            items = plan_collection(remote.list_files(), source, client_or_slug, already)
+
+            table = Table(title=f"Collect — {slug} / {source.name}")
+            table.add_column("Remote file", style="cyan")
+            table.add_column("Size")
+            table.add_column("Action")
+            table.add_column("Why")
+            for item in items:
+                action = "skip" if item.already_collected else "collect"
+                style = "dim" if item.already_collected else "green"
+                table.add_row(
+                    item.remote.name,
+                    f"{item.remote.size_bytes:,}",
+                    f"[{style}]{action}[/{style}]",
+                    item.reason,
+                )
+            console.print(table)
+
+            pending = [item for item in items if not item.already_collected]
+            if not pending:
+                console.print(f"[dim]{source.name}: nothing new on the server.[/dim]")
+                continue
+
+            if dry_run:
+                console.print(
+                    Panel(
+                        f"This was a [bold]dry run[/bold]. {len(pending)} file(s) would be "
+                        f"collected.\nTo collect for real:  "
+                        f"[bold]bql collect {slug} --no-dry-run[/bold]",
+                        border_style="yellow",
+                    )
+                )
+                continue
+
+            for item in pending:
+                data = remote.read(item.remote.path)
+                info = storage.upload_object(spec.name, item.object_path, data)
+                console.print(
+                    f"  [green]OK[/green] {item.remote.name} -> {info.uri} "
+                    f"(generation {info.generation})"
+                )
 
 
 @app.command(name="load")

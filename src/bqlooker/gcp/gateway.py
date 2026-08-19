@@ -192,6 +192,20 @@ class StorageGateway(Protocol):
         """
         ...
 
+    def list_object_sizes(self, bucket: str, prefix: str) -> dict[str, int]:
+        """Object path → size, for everything under ``prefix``.
+
+        Sizes rather than full metadata because that is what collection needs to decide
+        whether a remote file is already here, and listing is cheaper than a GET per object.
+        """
+        ...
+
+    def upload_object(
+        self, bucket: str, object_path: str, data: bytes, content_type: str = ""
+    ) -> ObjectInfo:
+        """Write bytes to the landing bucket and return what Cloud Storage recorded."""
+        ...
+
 
 # The multi-regions BigQuery and Cloud Storage share, mapped to the regional prefixes each
 # one contains. A load job requires the bucket and the dataset to be co-located: identical

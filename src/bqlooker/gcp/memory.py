@@ -9,7 +9,7 @@ after creation — so a plan that succeeds here is not obviously wrong against t
 from __future__ import annotations
 
 import copy
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from ..errors import BqlError
 from ..loading import ObjectInfo
@@ -163,6 +163,7 @@ class InMemoryStorageGateway:
         # Keyed by the full gs:// URI, so a test can seed two generations of the same path
         # and check that the manifest tells them apart.
         self._objects: dict[str, ObjectInfo] = dict(objects or {})
+        self._generation = 1_000_000
         self._granted = set(
             ALL_STORAGE_PERMISSIONS if granted_permissions is None else granted_permissions
         )
@@ -202,6 +203,35 @@ class InMemoryStorageGateway:
     def get_object(self, bucket: str, object_path: str) -> ObjectInfo | None:
         self.calls.append(("get_object", f"{bucket}/{object_path}"))
         return self._objects.get(f"gs://{bucket}/{object_path}")
+
+    def list_object_sizes(self, bucket: str, prefix: str) -> dict[str, int]:
+        self.calls.append(("list_object_sizes", f"{bucket}/{prefix}"))
+        head = f"gs://{bucket}/"
+        return {
+            uri[len(head) :]: info.size_bytes
+            for uri, info in self._objects.items()
+            if uri.startswith(head + prefix)
+        }
+
+    def upload_object(
+        self, bucket: str, object_path: str, data: bytes, content_type: str = ""
+    ) -> ObjectInfo:
+        self.calls.append(("upload_object", f"{bucket}/{object_path}"))
+        if bucket not in self._buckets:
+            raise BqlError(f"Bucket {bucket!r} does not exist. Run `bql apply` first.")
+        uri = f"gs://{bucket}/{object_path}"
+        # A monotonically increasing stand-in generation, so a test can overwrite an object
+        # and still tell the two versions apart the way real versioning would.
+        self._generation += 1
+        info = ObjectInfo(
+            uri=uri,
+            generation=str(self._generation),
+            size_bytes=len(data),
+            updated_at=datetime.now(UTC),
+            content_type=content_type,
+        )
+        self._objects[uri] = info
+        return info
 
     def sign_upload_url(
         self, bucket: str, object_path: str, expires_in: timedelta, method: str = "PUT"

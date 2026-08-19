@@ -27,9 +27,15 @@ dependencies = [
 gcp = [
     "google-cloud-bigquery>=3.25",
     "google-cloud-storage>=2.18",
+    "google-cloud-secret-manager>=2.20",
     "google-cloud-resource-manager>=1.12",
     "google-auth>=2.30",
     "google-api-python-client>=2.130",
+]
+# Only needed to collect from a client-hosted SFTP server. FTPS uses the standard library,
+# so a client who can offer FTPS costs no dependency at all.
+ftp = [
+    "paramiko>=3.4",
 ]
 dev = [
     "pytest>=8.2",
