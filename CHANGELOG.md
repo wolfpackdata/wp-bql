@@ -9,6 +9,27 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Pre-flight covers the landing bucket** (#11). `bql doctor` probes the five Cloud Storage
+  permissions as a set — every gap named in one run, matching the BigQuery probe — and
+  inspects the bucket itself: an **incompatible bucket/dataset location fails**, an existing
+  bucket missing an enforced protection warns and says apply will correct it, and the bucket
+  name is validated against Cloud Storage's rules alongside the dataset ids. The two services
+  disagree about what is legal (1024-character dataset ids, 63-character bucket names), so an
+  environment can be valid for one and not the other.
+- **`locations_compatible()`** encodes the co-location rule a load job actually needs, so a
+  `us-central1` bucket is accepted against `US` datasets instead of being flagged as a
+  mismatch. Deliberately conservative: a false "incompatible" costs a question, a false
+  "compatible" costs an environment that can never ingest anything and cannot be fixed in
+  place. `bql plan` uses the same rule.
+- Running pre-flight **without** a storage gateway, against a blueprint that declares a
+  bucket, now warns on both bucket checks rather than passing silently — a green pre-flight
+  that never looked at the bucket is worse than a noisy one.
+
+### Changed
+
+- The `dataset names` pre-flight check is now `resource names`, since it covers the bucket
+  name too.
+
 - **The Cloud Storage landing bucket is provisioned, secured and planned like any other
   resource** (#10). The blueprint gains a `landing_bucket` block — name suffix, storage class
   and lifecycle rules — and `bql plan` / `bql apply` now cover it. Four settings are

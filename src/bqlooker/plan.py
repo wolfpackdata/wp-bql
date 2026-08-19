@@ -27,6 +27,7 @@ from .gcp.gateway import (
     BucketState,
     DatasetState,
     StorageGateway,
+    locations_compatible,
 )
 
 
@@ -194,12 +195,11 @@ def _plan_bucket(
         )
         return
 
-    if observed.location and observed.location.upper() != desired.location.upper():
+    if not locations_compatible(observed.location, desired.location):
         plan.warnings.append(
-            f"{spec.name} already exists in location {observed.location!r} but the blueprint "
-            f"asks for {desired.location!r}. A bucket's location cannot be changed, and a load "
-            "job from a bucket into a dataset in a different location fails — create a "
-            "co-located bucket and copy the objects across."
+            f"{spec.name} already exists in location {observed.location!r}, which cannot load "
+            f"into datasets in {desired.location!r}. A bucket's location cannot be changed "
+            "after creation — create a co-located bucket and copy the objects across."
         )
         plan.actions.append(Action(kind=ActionKind.NO_CHANGE, target=spec.name, desired=desired))
         return

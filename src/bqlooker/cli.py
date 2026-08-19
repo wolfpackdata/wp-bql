@@ -188,8 +188,9 @@ def doctor(
     environment = Environment.load(settings, slug)
     blueprint = environment.load_blueprint()
     gateway = _gateway(environment.project_id, offline, settings)
+    storage = _storage(environment.project_id, offline, settings)
 
-    report = run_preflight(gateway, environment, blueprint)
+    report = run_preflight(gateway, environment, blueprint, storage=storage)
 
     table = Table(title=f"Pre-flight — {slug} ({environment.project_id})")
     table.add_column("Check")
@@ -245,7 +246,7 @@ def apply(
     gateway = _gateway(environment.project_id, offline, settings)
     storage = _storage(environment.project_id, offline, settings)
 
-    report = run_preflight(gateway, environment, blueprint)
+    report = run_preflight(gateway, environment, blueprint, storage=storage)
     for check in report.failures:
         console.print(f"[red]pre-flight failed[/red] — {check.name}: {check.detail}")
     for check in report.warnings:
