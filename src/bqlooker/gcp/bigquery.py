@@ -71,6 +71,15 @@ class BigQueryGateway:
     def list_datasets(self) -> list[str]:
         return sorted(item.dataset_id for item in self._client.list_datasets(self._project_id))
 
+    def list_tables(self, dataset_id: str) -> list[str]:
+        from google.api_core import exceptions as api_exceptions
+
+        try:
+            items = self._client.list_tables(f"{self._project_id}.{dataset_id}")
+        except api_exceptions.NotFound:
+            return []
+        return sorted(item.table_id for item in items)
+
     # ---- writes ----------------------------------------------------------------------
 
     def create_dataset(self, state: DatasetState) -> None:

@@ -37,6 +37,15 @@ gcp = [
 ftp = [
     "paramiko>=3.4",
 ]
+# Only needed to RUN the generated dbt project — `bql dbt init` writes one without it.
+# Measured 2026-08-19: this takes an install from 26 packages / 77 MB to 106 / 821 MB,
+# because dbt-bigquery pulls in Vertex AI, Dataproc, google-genai, pandas, pyarrow and
+# MetricFlow whether you use them or not. That is why it is optional. Pinned to 1.x for API
+# stability, not licensing: everything relevant has been Apache-2.0 since dbt Core v2.0.
+dbt = [
+    "dbt-core>=1.12,<2",
+    "dbt-bigquery>=1.12,<2",
+]
 dev = [
     "pytest>=8.2",
     "pytest-cov>=5.0",

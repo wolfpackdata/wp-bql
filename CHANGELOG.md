@@ -9,6 +9,34 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`bql dbt init <slug>`** generates a dbt project bound to an environment `bql` already
+  provisioned (#26). Pure local file generation — it touches no Google Cloud state, so there
+  is no `--no-dry-run`. Closes a gap first-party tooling leaves open: `dbt init` does not
+  create the staging/intermediate/marts folders, `dbt-codegen` prints to stdout rather than
+  writing files, and neither knows anything about the datasets that were just provisioned.
+- **The `+schema` trap is handled and pinned.** dbt *concatenates* `+schema` onto the target's
+  schema via `generate_schema_name` rather than using it as the dataset name, so the profile's
+  target schema is the environment **slug** and each layer configures the bare layer key. A
+  generator written against the obvious reading would put every model in
+  `<slug>_<slug>_staging` — a silent, total failure with no error anywhere. `dbt_project.yml`
+  is pinned with a golden file, and the generated project was parsed with real dbt to confirm
+  models resolve to `<slug>_staging` and sources to `<slug>_raw`.
+- **`profiles.yml` is keyless by construction** — `method: oauth`, plus
+  `impersonate_service_account` for client-owned projects — and is written into the data
+  directory, never the repo. No code path can emit a `keyfile:` field, pinned structurally.
+- **Two things the generated project sets that dbt does not by default:**
+  `send_anonymous_usage_stats: false`, because dbt-core bundles `snowplow-tracker` and phones
+  home; and `maximum_bytes_billed`, because an unbounded generated query against client data
+  is a cost incident and dbt-bigquery has the field natively.
+- The raw dataset is introspected to emit a source entry and a 1:1 `stg_` stub per table, with
+  the no-joins rule written into each stub rather than only into a spec. `--offline` generates
+  the same structure from the blueprint alone. **`bql_load_manifest` is excluded** — it is
+  bql's own bookkeeping, and a staging model for it would put our audit trail in the client's
+  analytics DAG.
+- `dbt-core` and `dbt-bigquery` are a new optional **`dbt`** extra. Kept out of the base
+  install because it is a measured 10x footprint increase, and `src/bqlooker/dbt/` is pinned
+  by a test never to import dbt at module scope — which would quietly make it mandatory.
+
 - **`bql collect <slug>`** pulls matching files from a client's own FTP/SFTP server into the
   landing bucket (#13). Nothing is pushed to us and we host nothing — which is usually the
   reassurance a client's security team is actually asking for. Dry by default.

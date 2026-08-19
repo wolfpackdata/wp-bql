@@ -252,6 +252,32 @@ def test_load_refuses_a_file_whose_format_it_cannot_tell(seeded: Path) -> None:
     assert result.exit_code != 0
 
 
+def test_dbt_init_generates_a_project_offline(seeded: Path, tmp_path: Path) -> None:
+    out = tmp_path / "generated"
+    result = runner.invoke(
+        app,
+        ["dbt", "init", "acme", "--offline", "--output", str(out), "--data-dir", str(seeded)],
+    )
+    assert result.exit_code == 0
+    assert (out / "dbt_project.yml").exists()
+    assert (out / "profiles.yml").exists()
+    assert (out / "models" / "marts" / "README.md").exists()
+
+
+def test_dbt_init_does_not_generate_a_staging_model_for_our_own_manifest(
+    seeded: Path, tmp_path: Path
+) -> None:
+    """The load manifest is bql's bookkeeping, not client data. A staging model for it would
+    put our audit trail in the client's analytics DAG."""
+    out = tmp_path / "generated"
+    runner.invoke(
+        app,
+        ["dbt", "init", "acme", "--offline", "--output", str(out), "--data-dir", str(seeded)],
+    )
+    staging = out / "models" / "staging"
+    assert not list(staging.rglob("*bql_load_manifest*"))
+
+
 def _unwrapped(output: str) -> str:
     """Panel output with box drawing and line wrapping stripped out.
 

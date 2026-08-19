@@ -63,6 +63,11 @@ class InMemoryBigQueryGateway:
         self.calls.append(("list_datasets", ""))
         return sorted(self._datasets)
 
+    def list_tables(self, dataset_id: str) -> list[str]:
+        self.calls.append(("list_tables", dataset_id))
+        prefix = f"{dataset_id}."
+        return sorted(key[len(prefix) :] for key in self.tables if key.startswith(prefix))
+
     def create_dataset(self, state: DatasetState) -> None:
         self.calls.append(("create_dataset", state.dataset_id))
         if state.dataset_id in self._datasets:
