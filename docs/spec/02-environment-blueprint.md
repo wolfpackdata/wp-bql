@@ -4,9 +4,11 @@
 
 A blueprint is the declarative description of what a standard analytics environment looks
 like: which dataset layers exist, what each is for, how long data lives in each, what labels
-they carry, and who gets access. The shipped `standard` blueprint defines four layers — raw,
+they carry, who gets access, and the one Cloud Storage bucket every piece of client data lands
+in before BigQuery ever sees it. The shipped `standard` blueprint defines four layers — raw,
 staging, intermediate, marts — each a stage in the path from client-supplied source data to
-the tables Looker Studio reads. The three transformation names are dbt's, adopted
+the tables Looker Studio reads, plus a **landing bucket** that is the sole entry point to that
+path. The three transformation names are dbt's, adopted
 deliberately; the reasoning is recorded at the end of this document. A blueprint says nothing
 about a specific project or client; that pairing happens when an environment is created.
 Blueprints are YAML, so "what happens when a new BigQuery project is onboarded" is answered by
@@ -33,6 +35,7 @@ was intended.
 | `layers` | At least one. Each has a `key`, `title`, `purpose`, optional `alias`, optional `default_table_expiration_days`, and optional `grants`. |
 | `labels` | Applied to every dataset the blueprint produces. |
 | `grants` | Applied to every layer, on top of each layer's own grants. Duplicates collapse. |
+| `landing_bucket` | The Cloud Storage landing bucket: name suffix, storage class and lifecycle, and the settings that are enforced rather than defaulted. Described in full below. |
 
 A layer's `alias` is the plain-language name for the same thing — `clean` for `intermediate`,
 `analysis` for `marts`. It is emitted as the `layer-alias` label so a console dataset list
@@ -70,11 +73,17 @@ what belongs there, what must never happen there, and how long data lives.
 transformation. Files, extracts, API dumps, native exports. One table per source object, with
 whatever column names and types the source had.
 
+**How it gets here.** From the landing bucket, and from nowhere else. The client delivers a
+file into the bucket; `bql` loads it from there into `<slug>_raw` and records which object it
+came from. No client is asked to load into BigQuery, and no path bypasses the bucket — see
+[The landing bucket](#the-landing-bucket) below.
+
 **What must never happen here.** Nothing is edited by hand. No column is renamed, no type is
 corrected, no row is deleted, no value is patched. If raw data is wrong, it is reloaded — not
 fixed in place. Raw is append-only and is the audit trail: it is what makes it possible to
-trace any number on a dashboard back to the file it came from. Nothing but the loader writes
-here, and nothing but staging reads from here.
+trace any number on a dashboard back to the file it came from — and with the landing bucket in
+front of it, "the file it came from" is a real object that still exists, not a description of
+one. Nothing but the loader writes here, and nothing but staging reads from here.
 
 **Its relationship to dbt.** dbt has no raw *layer*. It declares **sources** — YAML
 declarations pointing at tables some other process already loaded — and it never creates
@@ -149,6 +158,123 @@ layer couples it to a schema that is expected to churn, and the breakage surface
 chart in front of a client rather than as a failing build. `bql looker` resolves whichever
 layer the blueprint's `serving_layer` names, and declines to guess when a blueprint names
 none — see [03-internal-wizard.md](03-internal-wizard.md).
+
+---
+
+## The landing bucket
+
+A blueprint describes one resource that is not a dataset: **the Cloud Storage bucket every
+piece of client raw data passes through on its way into BigQuery.** Client data lands in the
+bucket first, and `bql` loads BigQuery from the bucket. Nothing loads into BigQuery directly,
+and no client is ever asked to.
+
+### Why the bucket is the only ingestion path
+
+| Reason | What it buys |
+| --- | --- |
+| **Cost** | Preparing raw data against objects in a bucket costs nothing on BigQuery's query meter. If raw exists only as a BigQuery table, preparing it externally means querying or extracting it — paying BigQuery to hand back data that was put there only to be stored. The saving scales with file size. |
+| **Traceability** | The delivered file is kept byte for byte, under its original name, with its arrival time and its generation number. A load into a table destroys the original artifact. |
+| **Reloadability** | A botched load re-runs from the same object, instead of requiring a fresh copy from the client. |
+| **Cheaper archive** | Nearline, Coldline and Archive storage classes go below BigQuery long-term storage for data kept for audit but rarely read. |
+| **One path** | One ingestion path to build, test, document and support, rather than two that drift apart. |
+
+The product's central claim — that any number on a dashboard traces back to the file it came
+from — is only literally true with the bucket in place. Without it, "the file it came from" is
+a table loaded from something nobody kept.
+
+### Settings that are enforced, not defaulted
+
+Four bucket settings are not configurable in a blueprint, because getting any of them wrong is
+how client data leaks or becomes unrecoverable. `bql` sets them at creation, and pre-flight
+reports an existing bucket that violates them.
+
+| Setting | Value | Why it is not a choice |
+| --- | --- | --- |
+| Uniform bucket-level access | **On** | Per-object ACLs are a second, invisible permission system layered under IAM. With them off, a bucket whose IAM policy looks correct can still expose an object. |
+| Public access prevention | **Enforced** | A publicly readable bucket is the classic way client data leaks, and `enforced` makes it impossible to make one public by accident later. |
+| Object versioning | **On** | An overwritten delivery is otherwise gone. Versioning is what makes "we keep your original file" survive a client re-uploading the same filename with different contents. |
+| Soft delete | **Left at the project default, never disabled** | The retention window is the last line of defence against a mistaken delete, and it costs nothing until something is deleted. |
+
+Everything else is a blueprint choice: the bucket's name suffix, its storage class, and its
+lifecycle rules — when a delivered object moves to Nearline, Coldline or Archive, and whether
+it is ever deleted at all.
+
+The bucket carries **the same labels as the datasets** — `managed-by`, `blueprint`,
+`environment`, and `client` where the environment has one — so a billing export attributes
+storage to the same engagement the query cost is attributed to. Storage and query cost showing
+up under different labels is how a per-client cost figure quietly becomes wrong.
+
+### Location is irreversible, and it is a *second* irreversible decision
+
+A bucket's location is fixed at creation, exactly as a dataset's is — and the two must be
+compatible, or every load job from the bucket into `<slug>_raw` fails. There is no in-place fix
+for either; the only recovery is to create a co-located replacement and copy.
+
+This means the wizard's location prompt now pins two resources rather than one, and pre-flight
+must check compatibility **before either resource exists**. A bucket in `EU` with datasets in
+`US` is not a warning — it is an environment that can never ingest anything.
+
+The safe default, and what the shipped blueprint does, is to give the bucket the same location
+as the datasets. A US multi-region bucket loads into a US multi-region dataset; `europe-west2`
+loads into `europe-west2`. Where a client's org policy forces the two apart, that is a blocker
+to surface during onboarding, not a configuration to accommodate.
+
+### How a client's data actually arrives
+
+Three delivery paths, in order of preference. All three end in the same place, so everything
+downstream of the bucket is one code path regardless of how the file got there.
+
+**1. Signed upload URL — the recommended default.** A short-lived, V4-signed URL bound to a
+single object path. The client needs no Google Cloud account, no login, and no permission of
+any kind. Signing is keyless: it goes through the IAM `signBlob` API, which requires the
+engagement service account to hold `roles/iam.serviceAccountTokenCreator` **on itself** — a
+grant that belongs in the client bootstrap script. Downloading a service-account key to sign
+is not an acceptable fallback, and the generator refuses it.
+
+**2. Client-hosted FTP/SFTP — for clients whose IT policy dictates how data leaves.** The
+client hosts the files on their own server and issues credentials; `bql` collects from it into
+the landing bucket. Nothing is pushed to us and we host nothing. Credentials live in Google
+Secret Manager in the client's own project, referenced at runtime and never written to disk.
+SFTP or FTPS is preferred; plain FTP sends credentials and payload in the clear, and using it
+is a deliberate, visible decision where a client can offer nothing else.
+
+**3. Console upload to the bucket — for clients who already have Cloud Storage access** and
+would rather self-serve. Worth knowing before recommending it: browser uploads through the
+Cloud Console are capped per file and offer no wildcard, which is why this is third rather
+than first.
+
+A fourth path — a Wolfpack-hosted drop that clients push *to* — is tracked separately and is
+only needed for clients who have no server of their own.
+
+### Access to the bucket
+
+Bucket access follows the same shape as dataset access: scoped to the one resource, never
+granted at project level.
+
+| Principal | Role | Scope |
+| --- | --- | --- |
+| The engagement service account | `roles/storage.objectAdmin` | The one bucket. It writes collected files and reads them back for loading. |
+| The consultant's own identity | `roles/storage.objectViewer` | The one bucket, on client work. Enough to see what arrived and diagnose a load; not enough to alter the audit trail. |
+| The client | Whatever they already hold as project owner | Untouched. It is their bucket, in their project. |
+
+`roles/storage.admin` is not asked for. It carries `setIamPolicy` on the bucket, which is a
+privilege-escalation primitive for the same reason `roles/resourcemanager.projectIamAdmin` is
+at project level.
+
+### Reconciliation
+
+The additive-only invariant applies to the bucket exactly as it does to datasets, and it
+matters more here, because the bucket holds the only copy of the client's original files.
+`bql` will create a bucket that does not exist and update the settings it manages. It will
+**never** delete a bucket, never delete an object, never remove an IAM binding it did not add,
+and never turn versioning off. A lifecycle rule the client added in the console survives an
+apply, the same way a `cost-center` label on a dataset does.
+
+### Required APIs
+
+The bucket adds two services to the list a project must have enabled: `storage.googleapis.com`
+for the bucket itself, and `iamcredentials.googleapis.com` for keyless URL signing. Both join
+`bigquery.googleapis.com` in pre-flight and in the client bootstrap script.
 
 ---
 

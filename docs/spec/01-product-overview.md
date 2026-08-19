@@ -3,9 +3,10 @@
 ## In one paragraph
 
 `bql` is a Python command-line application that provisions a standardized, layered BigQuery
-analytics environment — raw, staging, intermediate, marts — inside a Google Cloud project, grants
-the consultant the access they need, generates the paperwork that explains that access to the
-data's owner, and hands off to Looker Studio for the dashboard. It exists because setting up
+analytics environment — raw, staging, intermediate, marts — inside a Google Cloud project,
+along with the Cloud Storage landing bucket every piece of client data arrives in before
+BigQuery sees it; grants the consultant the access they need; generates the paperwork that
+explains that access to the data's owner; and hands off to Looker Studio for the dashboard. It exists because setting up
 a client-analysis warehouse by hand is forty minutes of clicking through the Cloud Console
 that produces a slightly different result every time, and because the access conversation
 with a client goes better when it arrives as a document than as a request. Stage one — the
@@ -97,21 +98,25 @@ Three consequences follow from the premise and shape the entire design:
 
 ## Scope boundaries for v1
 
-**In scope.** Dataset-layer provisioning inside an existing project; dataset-level access
-grants; naming, labelling and retention conventions; pre-flight permission and naming checks;
-a readable plan before any mutation; generated client-facing and internal documentation; a
-pre-filled Looker Studio connection URL; an isolated test instance.
+**In scope.** Dataset-layer provisioning inside an existing project; the Cloud Storage landing
+bucket and the delivery paths into it; loading raw from the bucket with the source object
+recorded; dataset-level and bucket-level access grants; naming, labelling and retention
+conventions; pre-flight permission, naming and location-compatibility checks; a readable plan
+before any mutation; generated client-facing and internal documentation; a pre-filled Looker
+Studio connection URL; an isolated test instance.
 
 **Out of scope, deliberately.**
 
 - **Project creation and billing linkage.** Possible in principle, blocked in practice by
   permissions a contractor does not hold (research gaps G1 and G2). The tool takes an existing
   project id and works inside it.
-- **Table and view creation, and the ETL itself.** Transformation happens in Python locally
-  and is loaded to BigQuery — "that transformation will still happen in Python, locally,
-  because it's faster... and then I'll push tables to BigQuery." Server-side processing is
-  named in the recording as a later step. `bql` provisions the containers; it does not fill
-  them.
+- **Transformation — the T, not the E or the L.** Getting a delivered file from the landing
+  bucket into `<slug>_raw` is in scope, because that path is the audit trail and has to be
+  the tool's. What happens *after* raw is not: transformation happens in Python locally and is
+  loaded back to BigQuery — "that transformation will still happen in Python, locally, because
+  it's faster... and then I'll push tables to BigQuery." Server-side processing is named in the
+  recording as a later step. `bql` fills `raw` and provisions the containers downstream of it;
+  it does not fill those.
 - **Looker (Google Cloud core).** A different, paid product requiring an annual sales contract
   and roughly an hour to provision an instance (research gap G7). Looker Studio — free, and
   included in the Workspace subscription the recording assumes — is the target.
@@ -142,6 +147,8 @@ pre-filled Looker Studio connection URL; an isolated test instance.
 | D12 | **The client document is generated, not written per engagement** | The recording asks for "standardized generic documentation for sending to a client, so they can authorize BigQuery and set it up." Generating it from the same environment definition that drives the provisioning means the document can never describe a different environment from the one that exists. Templates render with `StrictUndefined`, so an unfilled placeholder fails the render rather than shipping a blank to a client. | [`docgen.py`](../../src/bqlooker/docgen.py) |
 | D13 | **dbt's layer vocabulary — its names, not its toolchain** | The layers are `raw` → `staging` → `intermediate` → `marts`. dbt's naming is the de-facto standard and Google's Dataform best practices prescribe the same shape, so an incoming analyst recognises the structure without a briefing. Two specifics forced the change beyond a rename: the old `clean` layer was defined as the conformed business model everything reads from, which is dbt's *marts* rather than its intermediate; and `analysis` collided with dbt's reserved `analyses/` directory for compiled-but-never-materialised SQL. Decided while nothing was provisioned, because BigQuery cannot rename a dataset and the cost only rises. The plain-language names survive as the `layer-alias` label. The **toolchain** was deliberately not adopted — see the open decision below. | [`templates/blueprints/standard.yaml`](../../src/bqlooker/templates/blueprints/standard.yaml), [02-environment-blueprint.md](02-environment-blueprint.md) |
 | D14 | **The serving layer is named in the blueprint, not assumed by the code** | `bql looker` used to resolve its target by testing `layer_key == "analysis"`. Since renaming layers is the documented customisation seam, any custom blueprint silently lost the one command that depends on layer identity. A `serving_layer` field makes the dependency declared, and validating it at load turns a typo into a load-time error instead of a surprise long after the datasets exist. | `serving_layer` in [`blueprint.py`](../../src/bqlooker/blueprint.py), [`cli.py`](../../src/bqlooker/cli.py) |
+
+| D15 | **Raw lands in Cloud Storage first; nothing loads into BigQuery directly** | The blueprint provisions one bucket alongside the four datasets, and it is the only way in. Four reasons, in descending weight: preparing data against objects costs nothing on BigQuery's query meter, where preparing it out of a BigQuery table means paying to extract data that was only stored there; the delivered file survives byte for byte, which is what makes the traceability claim literally true rather than rhetorical; a botched load re-runs from the same object instead of needing a fresh copy from the client; and Nearline/Coldline/Archive undercut BigQuery long-term storage for data kept for audit. The fifth reason is that it is *one* ingestion path to build and support instead of two that drift. The cost is a second irreversible location decision, since bucket and dataset locations must be compatible or every load fails. | [02-environment-blueprint.md](02-environment-blueprint.md#the-landing-bucket) |
 
 ### The decision that remains open
 

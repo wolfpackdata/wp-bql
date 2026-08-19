@@ -10,8 +10,8 @@
 ## In one paragraph
 
 Stage two is the client-facing half: the sequence by which a client authorizes a consultant to
-work inside their own Google Cloud project, and the tooling that makes that sequence short,
-honest, and reversible. The consultant will never hold administrative rights in the client's
+work inside their own Google Cloud project, the way their raw data reaches that project, and
+the tooling that makes both sequences short, honest, and reversible. The consultant will never hold administrative rights in the client's
 org, so the design is not "automate the grants" — it is "detect precisely what is missing,
 explain it in the client's language, hand their admin one script to paste, and verify the
 result." The recording asks for exactly this: "send the client instructions or even something
@@ -59,7 +59,9 @@ attached cannot run queries at all.
 
 **3. Create a service account and grant the consultant permission to impersonate it.** This is
 the pivot of the whole design. The client creates a service account in *their own* project,
-grants it the BigQuery roles the work needs, and grants the consultant's Google identity
+grants it the BigQuery roles the work needs, grants it `roles/storage.objectAdmin` on the
+landing bucket and `roles/iam.serviceAccountTokenCreator` **on itself** (which is what makes
+keyless upload-URL signing possible), and grants the consultant's Google identity
 `roles/iam.serviceAccountTokenCreator` **on that service account only**. No key is ever
 created, nothing is downloaded, and no secret leaves the client's project. Every action the
 consultant takes is attributable to both the human identity and the service account in the
@@ -87,6 +89,48 @@ datasets, and clicks "Edit and share" once to own a copy. There is no way to ski
 
 ---
 
+## How the client's raw data reaches the project
+
+**Every piece of client data lands in a Cloud Storage bucket in the client's own project, and
+BigQuery is loaded from that bucket. The client is never asked to load into BigQuery.** The
+bucket, its enforced settings, and the reasoning are specified in
+[02-environment-blueprint.md](02-environment-blueprint.md#the-landing-bucket); what follows is
+only what stage two asks of the client.
+
+Three paths, offered in this order. The consultant picks one per engagement rather than
+presenting a menu — being asked to choose a file-transfer mechanism is not a good first
+impression of a data engagement.
+
+**1. A link we send you.** A short-lived signed upload URL bound to one path in the bucket.
+The client needs no Google Cloud account, no login, and no permission at all — which makes
+this the only path that works when the person holding the data is not the person who
+administers the cloud project. It is also the path with the least to explain.
+
+*The honest caveat:* a signed PUT URL is not something a non-technical person can use by
+clicking it. Making "we send you a link" true end to end requires either a minimal upload page
+that posts to the URL, or documenting a `curl` invocation and accepting the narrower audience.
+That is an open product decision, not a detail — the client-facing documentation currently
+describes the experience rather than the mechanism.
+
+**2. Your own FTP/SFTP server.** For clients whose IT or security policy dictates how data
+leaves their systems. They host the files and issue us credentials; we collect. Nothing is
+pushed to us and we host nothing, which is usually the reassurance their security team is
+actually asking for. We ask for a dedicated account scoped to one directory, read-only where
+their server supports it, and never a reused administrator login. Their credentials are stored
+in Google Secret Manager **in their own project** and referenced at runtime — never written to
+disk, never in a repo, never in Notion, never in email.
+
+**3. Upload to the bucket yourself.** For clients who already have Cloud Storage access and
+prefer to self-serve. Console uploads are capped per file and have no wildcard support, so
+this suits occasional small deliveries rather than a recurring bulk feed.
+
+Whichever path is used, the delivered object is kept byte for byte under its original name,
+and the raw table records which object and which generation it was loaded from. That link is
+what makes "we can trace this number back to the file you sent" a demonstrable claim rather
+than a reassuring one.
+
+---
+
 ## Which roles the consultant needs, and why
 
 Two levels, and conflating them is the single most common source of confusing "permission
@@ -107,8 +151,20 @@ denied" errors.
 | `roles/bigquery.dataEditor` | Creates and loads the tables that hold the client's data and updates them as the analysis develops. Scoped to the environment's own datasets. |
 | `roles/bigquery.dataViewer` | The read-only alternative, for engagements that start read-only. The consultant will not be able to create the datasets, so the client creates them or widens access later. |
 
+### Bucket level, on the landing bucket only
+
+| Role | Granted to | Why |
+| --- | --- | --- |
+| `roles/storage.objectAdmin` | The engagement service account | Writes collected files into the bucket and reads them back to load them. Scoped to the one bucket, never at project level. |
+| `roles/storage.objectViewer` | The consultant's own identity | Sees what arrived and diagnoses a failed load, without being able to alter the audit trail. |
+| `roles/iam.serviceAccountTokenCreator` | The engagement service account, **on itself** | The one non-obvious grant in the whole bootstrap. Keyless V4 URL signing goes through the IAM `signBlob` API, which requires the service account to be able to mint tokens for itself. Without it the only way to sign is a downloaded key file, which this product does not do. |
+
+`roles/storage.admin` is not asked for: it carries `setIamPolicy` on the bucket, which is a
+privilege-escalation primitive for the same reason `roles/resourcemanager.projectIamAdmin` is
+at project level.
+
 The working combination is **`jobUser` at project level plus `dataViewer`/`dataEditor` scoped
-to specific datasets**. Automating that split correctly is real value; getting it wrong produces
+to specific datasets, plus `objectAdmin` scoped to the one bucket**. Automating that split correctly is real value; getting it wrong produces
 a consultant who can see the data but not query it, or query but see nothing.
 
 ### Roles the consultant will explicitly not ask for
@@ -206,17 +262,28 @@ copy-paste for the client's admin, one revoke command at the end.
 `bql` will emit a shell script, parameterized from the environment definition, that the client's
 admin reviews and runs. It will:
 
-1. Enable the required APIs on the project (`bigquery.googleapis.com`, and any others the
-   blueprint implies).
+1. Enable the required APIs on the project: `bigquery.googleapis.com`,
+   `storage.googleapis.com` for the landing bucket, and `iamcredentials.googleapis.com` for
+   keyless URL signing.
 2. Create a dedicated service account in the client's project, named for the engagement.
 3. Add project-level IAM bindings to that service account for `roles/bigquery.jobUser` and
    `roles/bigquery.metadataViewer`.
-4. Grant the consultant's identity `roles/iam.serviceAccountTokenCreator` on that service
+4. Create the landing bucket, co-located with the datasets, with uniform bucket-level access
+   on, public access prevention enforced, and object versioning on.
+5. Grant the service account `roles/storage.objectAdmin` **on that bucket**, and the
+   consultant's identity `roles/storage.objectViewer` on the same bucket.
+6. Grant the service account `roles/iam.serviceAccountTokenCreator` **on itself**, with a
+   comment explaining that this is what allows upload URLs to be signed without a key file.
+7. Grant the consultant's identity `roles/iam.serviceAccountTokenCreator` on that service
    account — and nothing else, at no other scope.
-5. Print the service account email for the consultant to set as
-   `BQL_IMPERSONATE_SERVICE_ACCOUNT`.
-6. End with the commented-out revoke commands, so the offboarding path ships in the same file
+8. Print the service account email for the consultant to set as
+   `BQL_IMPERSONATE_SERVICE_ACCOUNT`, and the bucket name.
+9. End with the commented-out revoke commands, so the offboarding path ships in the same file
    as the onboarding path.
+
+Steps 4 through 6 are the ones a cautious admin will pause on, so the script's comments carry
+the reason for each rather than just the effect — particularly the self-impersonation grant in
+step 6, which looks stranger than it is.
 
 Design constraints on the script. It will be **readable by a cautious admin** — one command per
 line, a comment above each explaining what it does and why, no cleverness, no pipes into shells,
@@ -242,13 +309,14 @@ account, and every path into the project closes at once. The service account its
 datasets, the tables and the transformation logic all remain — they are the client's.
 
 **The thorough path.** Delete the service account entirely, which additionally stops anything
-that was running as it, and remove any dataset-level ACL entries naming the consultant's own
-address. The generated document will list these by principal and resource so the client can
+that was running as it, and remove any dataset-level ACL entries and bucket IAM bindings
+naming the consultant's own address. The generated document will list these by principal and resource so the client can
 verify rather than trust.
 
-**What revocation does not touch.** Data, tables, views, labels, dashboards, and the Looker
-Studio reports the client owns. Nothing was ever copied out; there is nothing to claw back and
-nothing to migrate off.
+**What revocation does not touch.** Data, tables, views, labels, dashboards, the Looker Studio
+reports the client owns, and every original file ever delivered — the landing bucket and its
+contents are in the client's project and stay there. Nothing was ever copied out; there is
+nothing to claw back and nothing to migrate off.
 
 **What the consultant should do on their side.** Unset `BQL_IMPERSONATE_SERVICE_ACCOUNT`,
 archive the environment JSON and its generated documents, and — for a genuinely clean
