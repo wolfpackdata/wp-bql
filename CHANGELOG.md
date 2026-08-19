@@ -9,6 +9,34 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`bql dbt build <slug>`** runs the generated dbt project in-process through `dbtRunner` and
+  reports at the same altitude as `bql plan` / `bql apply` (#28).
+- **Three modes, not two, because `dbt compile` is not an offline operation.** The BigQuery
+  adapter opens a connection to resolve relations, so it needs credentials even though it
+  writes nothing. `--offline` parses only; the default parses and compiles read-only;
+  `--no-dry-run` builds. `--offline` does **not** promise the compiled SQL it cannot produce,
+  and `--empty` is not offered at all — it zeroes input rows but still executes model SQL
+  against BigQuery, which would be a real run under a reassuring name.
+- **The report is read from `run_results.json` and `manifest.json`, not from dbt's in-memory
+  result objects**, which dbt documents as uncontracted and liable to change between versions.
+  Only `success` and `exception` come from the result object.
+- dbt's own logging is suppressed with `--quiet` rather than filtered. A freshly generated
+  project always warns about its empty `intermediate/` folder, and filtering that one line
+  would mean parsing log output; rendering from artifacts sidesteps it entirely. Errors still
+  print.
+- **A failed test fails the run.** dbt can exit zero with failing tests, and reporting that as
+  fine would defeat the point of running them. Exit code 2, so this is usable in a scheduled
+  runner later. A *skipped* node is not counted as a failure — it is a consequence of an
+  upstream failure, and flagging it would bury the one that matters.
+- The generated internal runbook gains a **Transformation layer** section and both dbt commands.
+
+### Known limitation
+
+**Where dbt executes is still open.** This builds the consultant's-machine path on ADC, which
+is what stage one already assumes. A hosted runner authenticates as its own identity rather
+than a human's, and Dataform-in-BigQuery avoids hosting a runner at all — the three imply
+different auth models. See `docs/spec/05-dbt-project-generation.md`.
+
 - **`bql dbt init <slug>`** generates a dbt project bound to an environment `bql` already
   provisioned (#26). Pure local file generation — it touches no Google Cloud state, so there
   is no `--no-dry-run`. Closes a gap first-party tooling leaves open: `dbt init` does not

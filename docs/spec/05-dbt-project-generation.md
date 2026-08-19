@@ -250,12 +250,15 @@ credentials; `parse` and `ls` do not. This was verified first-hand, and it is th
 
 | Mode | Commands | Credentials | What the operator sees |
 | --- | --- | --- | --- |
-| `--offline` | `parse`, `ls` | **None** | The DAG, the node list, the dataset each model resolves to, every parse-time error |
+| `--offline` | `parse` | **None** | The DAG, the dataset each model resolves to, every parse-time error |
 | Dry — the default | `parse`, `compile` | Yes, read-only | All of the above, plus the compiled SQL. Writes nothing. |
 | `--no-dry-run` | `build` | Yes | Models and tests run for real |
 
 - `--offline` must not promise compiled SQL. The offline manifest still carries the resolved
   `database` / `schema` / `alias` per node, which is the check that matters most.
+- `ls` also runs offline, but is **not** used: it writes its node list to stdout regardless of
+  `--quiet`, which would print the same nodes immediately above the table rendered from the
+  manifest. The manifest already carries everything `ls` would say.
 - `--no-dry-run` runs `dbt build` — models and tests — for real.
 - `--empty` is **not** a dry run and must not be offered as one: it limits refs and sources to
   zero rows but still executes the model SQL against BigQuery. It is a cheap real run.
