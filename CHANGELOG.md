@@ -9,6 +9,28 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`bql collect <slug>`** pulls matching files from a client's own FTP/SFTP server into the
+  landing bucket (#13). Nothing is pushed to us and we host nothing — which is usually the
+  reassurance a client's security team is actually asking for. Dry by default.
+- **Credentials live in Google Secret Manager in the client's own project** and are read only
+  for the duration of a connection. The config field is validated to be a Secret Manager
+  *reference*: pasting the password itself is rejected, because that value would otherwise be
+  written into the environment JSON and, sooner or later, committed. There is deliberately no
+  write path to Secret Manager — creating the secret is the client admin's job.
+- **A transport we cannot trust is refused before the credential is fetched**, not after.
+  Plain FTP requires an explicit `allow_plaintext` opt-in, so choosing it is recorded rather
+  than accidental. SFTP requires a **pinned host-key fingerprint** — without one the first
+  connection trusts whoever answers on that hostname and hands them the password, which makes
+  unpinned SFTP no safer than FTP. Verification happens *before* authentication, so a server
+  that fails it never receives the credential. FTPS calls `prot_p()`, without which the
+  control channel is encrypted and the file itself is not.
+- **Collecting twice does not collect twice.** Objects are pathed by the remote file's own
+  modification time rather than by when we ran, so a re-run maps to the same path and can see
+  the file is already there. A file whose size changed *is* re-collected — the case a
+  path-only check misses is a client replacing a file in place — and versioning keeps the
+  earlier copy.
+- `paramiko` is a new optional `ftp` extra, needed only for SFTP.
+
 - **`bql load <slug> <object-path>`** loads one delivered object from the landing bucket into
   the raw dataset **and records where it came from** (#14). Dry by default, like every other
   command that touches real Google Cloud state.

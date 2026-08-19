@@ -209,6 +209,33 @@ class StorageGateway:
             content_type=blob.content_type or "",
         )
 
+    def list_object_sizes(self, bucket: str, prefix: str) -> dict[str, int]:
+        return {
+            blob.name: int(blob.size or 0)
+            for blob in self._client.list_blobs(bucket, prefix=prefix)
+        }
+
+    def upload_object(
+        self, bucket: str, object_path: str, data: bytes, content_type: str = ""
+    ) -> ObjectInfo:
+        """Write bytes to the landing bucket.
+
+        ``if_generation_match=None`` is *not* passed: an overwrite is allowed, because
+        versioning is enforced on this bucket, so the previous object still exists and the
+        replacement gets a new generation. Blocking the overwrite instead would leave a
+        changed file uncollectable.
+        """
+        blob = self._client.bucket(bucket).blob(object_path)
+        blob.upload_from_string(data, content_type=content_type or None)
+        blob.reload()
+        return ObjectInfo(
+            uri=f"gs://{bucket}/{object_path}",
+            generation=str(blob.generation or ""),
+            size_bytes=int(blob.size or 0),
+            updated_at=blob.updated or datetime.now(UTC),
+            content_type=blob.content_type or "",
+        )
+
     # ---- signing ---------------------------------------------------------------------
 
     def sign_upload_url(

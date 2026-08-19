@@ -16,6 +16,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from .blueprint import AccessGrant, Blueprint, DatasetRole, LandingBucket, load_blueprint
+from .collect import TransferSource
 from .config import Settings
 from .errors import ConfigError
 from .naming import (
@@ -90,6 +91,13 @@ class Environment(BaseModel):
     consultant_email: str = ""
     consultant_role: DatasetRole = "WRITER"
     extra_grants: list[AccessGrant] = Field(default_factory=list)
+    transfer_sources: list[TransferSource] = Field(
+        default_factory=list,
+        description=(
+            "Client-hosted FTP/SFTP locations `bql collect` pulls from. Credentials are "
+            "referenced by Secret Manager version, never stored here."
+        ),
+    )
     created_at: str = ""
     schema_version: int = 1
 
