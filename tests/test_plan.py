@@ -62,7 +62,7 @@ def test_a_drifted_description_plans_an_update(
 
     plan = build_plan(gateway, environment, standard_blueprint)
     updates = [a for a in plan.changes if a.kind is ActionKind.UPDATE_DATASET]
-    assert [a.dataset_id for a in updates] == ["acme_raw"]
+    assert [a.target for a in updates] == ["acme_raw"]
     assert "description differs" in updates[0].reasons
 
 
@@ -114,7 +114,7 @@ def test_a_location_mismatch_warns_instead_of_planning_an_impossible_update(
     plan = build_plan(gateway, environment, standard_blueprint)
 
     assert any("cannot be changed" in warning for warning in plan.warnings)
-    raw_action = next(a for a in plan.actions if a.dataset_id == "acme_raw")
+    raw_action = next(a for a in plan.actions if a.target == "acme_raw")
     assert raw_action.kind is ActionKind.NO_CHANGE
 
 

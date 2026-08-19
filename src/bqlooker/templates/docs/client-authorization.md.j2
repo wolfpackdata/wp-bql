@@ -34,6 +34,46 @@ just a folder for tables. Each one holds a different stage of the work:
 Keeping the stages separate is what makes the work auditable: {% if landing_dataset %}`{{ landing_dataset.dataset_id }}`, the
 first stage, is never edited{% else %}the first stage is never edited{% endif %}, so any number in a final dashboard can be traced
 back to the file you originally provided.
+{% if bucket %}
+### Where your files arrive
+
+Alongside the datasets, one **storage bucket** is created in your project:
+
+> `{{ bucket.name }}`
+
+This is where the files you send us land, and it is the only route your data takes into
+BigQuery — nothing is loaded directly, and you will never be asked to. There are four
+reasons, and they are all in your interest:
+
+- **Your original file is kept, exactly as you sent it.** Loading a file into a database
+  destroys the original. Keeping it is what makes "we can trace this number back to the file
+  you sent" a fact rather than a claim.
+- **It costs less.** Preparing data while it is still a file costs nothing on BigQuery's
+  query meter. Doing the same work after loading means paying to read the data back out.
+- **A failed load can simply be re-run** from the same file, instead of us asking you to send
+  it again.
+- **Long-term storage gets cheaper automatically.** Files move to lower-cost storage tiers as
+  they age{% if bucket_config and bucket_config.lifecycle %} — {% for rule in bucket_config.lifecycle %}we {{ rule.describe() }}{% if not loop.last %}, then {% endif %}{% endfor %}{% endif %}.{% if not (bucket_config and bucket_config.deletes_objects) %} Nothing is ever deleted.{% endif %}
+
+The bucket is created with three protections that are not optional and cannot be switched
+off by mistake: it can never be made publicly readable, its permissions are managed in one
+place rather than file by file, and every version of every file is kept, so an accidental
+overwrite is recoverable.
+
+Like the datasets, the bucket is in **{{ env.location }}** and that cannot be changed after
+it is created.
+
+### Sending us your data
+
+You will be offered one of three ways, and your consultant will tell you which:
+
+1. **A link we send you.** A private, expiring upload link for one file. You need no Google
+   account and no login.
+2. **Your own FTP/SFTP server.** If your IT policy dictates how data leaves your systems,
+   you host the files and give us a read-only account limited to one folder; we collect from
+   it. Nothing is pushed to us.
+3. **Upload to the bucket yourself**, if you already use Google Cloud and prefer to.
+{% endif %}
 
 The stage names follow the standard convention used across the data industry, so if you ever
 bring this work in-house or hand it to someone else, they will recognise the structure
@@ -49,7 +89,10 @@ immediately rather than having to learn one consultant's private scheme.
    creating one, name it something recognisable — for example
    `{{ client_label | lower | replace(' ', '-') }}-analytics`.
 3. Go to **APIs & Services → Enabled APIs & services**, click **+ Enable APIs and Services**,
-   search for **BigQuery API**, and enable it if it is not already on.
+   and enable **BigQuery API**{% if bucket %}, **Cloud Storage API**, and
+   **IAM Service Account Credentials API** if they are not already on. The last one sounds
+   more alarming than it is: it is what lets us generate an expiring upload link for you
+   without anybody having to download a password file{% endif %}.
 4. Confirm the project has a billing account attached (**Billing** in the left menu). BigQuery
    has a free tier, but a project with no billing account cannot run queries at all.
 
@@ -108,9 +151,12 @@ You can revoke access at any time, without notice and without involving anyone e
 1. **IAM & Admin → IAM**
 2. Find **{{ consultant_email }}** in the list
 3. Click the pencil icon, then the bin icon beside each role, then **Save**
-
-Access stops immediately. Everything in the project — data, tables, transformation logic —
-remains yours and stays exactly where it is.
+{% if bucket %}4. Then go to **Cloud Storage → Buckets → `{{ bucket.name }}` → Permissions** and remove
+   **{{ consultant_email }}** there too. Bucket access is granted separately from BigQuery
+   access, on purpose — it is scoped to this one bucket rather than to your whole project.
+{% endif %}
+Access stops immediately. Everything in the project — data, tables, transformation logic,
+and every file you ever sent — remains yours and stays exactly where it is.
 
 ---
 

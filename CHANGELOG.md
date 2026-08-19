@@ -9,6 +9,37 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **The Cloud Storage landing bucket is provisioned, secured and planned like any other
+  resource** (#10). The blueprint gains a `landing_bucket` block — name suffix, storage class
+  and lifecycle rules — and `bql plan` / `bql apply` now cover it. Four settings are
+  **enforced rather than configurable**, because each is a way client data leaks or becomes
+  unrecoverable: uniform bucket-level access on, public access prevention enforced, object
+  versioning on, soft delete never disabled. A bucket that has drifted — made public in the
+  console, versioning switched off — is reported in the plan as a `SECURITY:` reason and
+  corrected on the next apply.
+- **Bucket-scoped IAM, derived from the environment**, never granted at project level:
+  `roles/storage.objectAdmin` for internal work, `roles/storage.objectViewer` for client work,
+  mirroring the read-only-first rule the dataset grants already follow.
+- **A `StorageGateway` seam** with a real and an in-memory implementation, matching the
+  BigQuery one, so `--offline` and the whole test suite stay credential-free. Neither
+  implementation has a delete method at all — a structural guarantee, pinned by a test, that
+  no future plan action can grow one.
+- The shipped `standard` blueprint (now v3) tiers delivered files to Nearline at 90 days and
+  Coldline at 365, and declares **no delete rule**. A blueprint that adds one is allowed but
+  named in the plan as deleting client files.
+- Both generated documents describe the bucket: the client document explains in their terms
+  why their files land there first and how to send them, and the runbook records the name,
+  location, lifecycle, labels and IAM.
+
+### Changed
+
+- `Action.dataset_id` is now `Action.target`, since a plan step can name a bucket as well as
+  a dataset, and the plan table's column header follows. `build_plan` and `apply_plan` take an
+  optional `storage=` gateway; a plan built without one, against a blueprint that declares a
+  bucket, **warns rather than silently omitting** the most security-sensitive resource in the
+  environment.
+- `google-cloud-storage` joins the `gcp` extra.
+
 - **`docs/research/dbt-from-python.md`** — the dbt mechanism verified against a real install
   rather than documentation (#19). Three findings changed the design. **`dbt compile` is not an
   offline operation** — the BigQuery adapter opens a connection to resolve relations and fails

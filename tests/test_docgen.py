@@ -94,3 +94,35 @@ def test_write_documents_produces_both_files(
     assert {path.name for path in written} == {"client-authorization.md", "internal-runbook.md"}
     assert all(path.exists() and path.read_text(encoding="utf-8") for path in written)
     assert all(path.parent.name == environment.slug for path in written)
+
+
+def test_both_documents_name_the_landing_bucket(
+    environment: Environment, standard_blueprint: Blueprint
+) -> None:
+    """A bucket the client has to send files to, absent from the document explaining what
+    they are agreeing to, would be the exact drift the generated docs exist to prevent."""
+    name = "acme-analytics-4821-acme-landing"
+    assert name in render_client_authorization(environment, standard_blueprint)
+    assert name in render_internal_runbook(environment, standard_blueprint)
+
+
+def test_the_client_document_explains_bucket_first_ingestion_in_their_terms(
+    environment: Environment, standard_blueprint: Blueprint
+) -> None:
+    body = render_client_authorization(environment, standard_blueprint)
+    assert "the only route your data takes into" in body
+    assert "you will never be asked to" in body
+    # The three delivery paths, so "how do I send you the data" is answered in the same
+    # document as "what am I authorizing".
+    assert "A link we send you" in body
+    assert "Your own FTP/SFTP server" in body
+
+
+def test_documents_render_for_a_blueprint_with_no_landing_bucket(
+    environment: Environment, standard_blueprint: Blueprint
+) -> None:
+    """`landing_bucket` is optional on the model, so both templates must guard on it rather
+    than assume one exists — a custom blueprint without a bucket must still produce docs."""
+    bare = standard_blueprint.model_copy(update={"landing_bucket": None})
+    assert "acme_raw" in render_client_authorization(environment, bare)
+    assert "acme_raw" in render_internal_runbook(environment, bare)

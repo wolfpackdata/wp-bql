@@ -19,15 +19,55 @@
 # has never used dbt.
 
 name: standard
-version: 2
+version: 3
 description: >-
   Wolfpack's default four-layer analytics environment, in dbt's standard vocabulary: a raw
-  landing dataset, staging, intermediate, and the marts layer Looker Studio reads from.
+  landing dataset, staging, intermediate, and the marts layer Looker Studio reads from,
+  fed by one Cloud Storage landing bucket.
 default_location: US
 
 # Which layer BI tools connect to. `bql looker` resolves this rather than assuming a name,
 # so a blueprint that renames its layers keeps working. Must name one of the layers below.
 serving_layer: marts
+
+# The one resource here that is not a BigQuery dataset. All client raw data lands in this
+# bucket and BigQuery is loaded from it; nothing loads into BigQuery directly. See
+# docs/spec/02-environment-blueprint.md for why, and for the four settings that are enforced
+# rather than configurable — uniform bucket-level access, public access prevention, object
+# versioning and soft delete do not appear below because they are not choices.
+#
+# The bucket name is <project-id>-<slug>-<name_suffix>. The project id leads because bucket
+# names share one global namespace with every other Google Cloud customer, so `acme-landing`
+# is almost certainly already taken by a stranger.
+#
+# The bucket's location is taken from the environment and, like a dataset's, is fixed at
+# creation. The two must be compatible or every load job from bucket to dataset fails.
+landing_bucket:
+  name_suffix: landing
+  storage_class: STANDARD
+
+  # Delivered files are read constantly for the first few weeks of an engagement and almost
+  # never afterwards, but they are the audit trail and are never deleted. Tiering down is
+  # therefore free money. There is deliberately no Delete rule: the bucket holds the only
+  # copy of what a client sent, and `bql` will warn loudly about any blueprint that adds one.
+  lifecycle:
+    - action: SetStorageClass
+      storage_class: NEARLINE
+      age_days: 90
+    - action: SetStorageClass
+      storage_class: COLDLINE
+      age_days: 365
+
+  # Like `grants` below, empty on purpose — this file is in a repository, and a real
+  # principal committed here is one copy-paste from granting a stranger access to a client's
+  # raw data. The consultant's binding is derived from the saved environment instead, and is
+  # scoped to this bucket alone. Example:
+  #
+  # grants:
+  #   - role: roles/storage.objectAdmin
+  #     member: serviceAccount:bql-acme@acme-analytics-4821.iam.gserviceaccount.com
+  #     note: The engagement service account writes collected files here.
+  grants: []
 
 labels:
   managed-by: bqlooker

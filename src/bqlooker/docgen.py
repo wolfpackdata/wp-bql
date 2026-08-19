@@ -74,6 +74,10 @@ def _context(environment: Environment, blueprint: Blueprint) -> dict[str, object
     datasets = environment.desired_datasets(blueprint)
     serving = blueprint.serving_layer_or_none()
     return {
+        # None when a blueprint declares no landing bucket. Both templates guard on it
+        # rather than assuming one exists, since the field is optional on the model.
+        "bucket": environment.desired_bucket(blueprint),
+        "bucket_config": blueprint.landing_bucket,
         "env": environment,
         "blueprint": blueprint,
         "datasets": datasets,

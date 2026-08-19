@@ -197,7 +197,24 @@ reports an existing bucket that violates them.
 
 Everything else is a blueprint choice: the bucket's name suffix, its storage class, and its
 lifecycle rules — when a delivered object moves to Nearline, Coldline or Archive, and whether
-it is ever deleted at all.
+it is ever deleted at all. The shipped blueprint tiers to Nearline at 90 days and Coldline at
+365, and declares **no delete rule**; a blueprint that adds one is allowed but is named in the
+plan as deleting client files, because the bucket holds the only copy of what was sent.
+
+### The name, and the namespace it lives in
+
+The bucket is `<project-id>-<slug>-<name_suffix>`, and the project id leads for a reason worth
+stating plainly: **bucket names occupy one flat namespace shared with every other Google Cloud
+customer.** A dataset id only has to be unique within a project; a bucket name has to be unique
+in the world. `acme-landing` is long gone. A project id is itself globally unique, so leading
+with it makes a collision impossible rather than merely unlikely — and it means a 403 reading
+the bucket is far more likely to be a missing permission than someone else's bucket, which is
+a much better error to have to diagnose.
+
+Two consequences: the composed name is validated against Cloud Storage's rules — 3 to 63
+characters, lowercase letters, digits and hyphens, no `goog` prefix, no `google` substring —
+before any API call; and an environment slug long enough to push the name past 63 characters
+fails at validation with an instruction, not at create time with a 400.
 
 The bucket carries **the same labels as the datasets** — `managed-by`, `blueprint`,
 `environment`, and `client` where the environment has one — so a billing export attributes
