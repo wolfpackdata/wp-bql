@@ -9,6 +9,20 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`docs/research/dbt-from-python.md`** — the dbt mechanism verified against a real install
+  rather than documentation (#19). Three findings changed the design. **`dbt compile` is not an
+  offline operation** — the BigQuery adapter opens a connection to resolve relations and fails
+  without credentials, while `parse` and `ls` succeed — so `bql dbt build` needs three modes
+  (offline / dry / real) rather than two, and `--offline` cannot promise compiled SQL.
+  **`--empty` is not a dry run** either; it still executes model SQL against the warehouse.
+  And **the Fusion licensing warning is obsolete**: dbt Core v2.0 moved that code under
+  Apache-2.0 on 2026-06-01, so the version floor is an API-stability choice, not a legal one.
+  Also measured: adding dbt takes the environment from 26 packages / 77 MB to 106 / 821 MB,
+  pulling in Vertex AI, Dataproc, google-genai, pandas and MetricFlow. Confirmed keyless
+  `impersonate_service_account` is a first-class adapter field — **which the current dbt docs
+  page fails to mention at all** — and confirmed `+schema:` resolves to exactly the dataset ids
+  the blueprint reserves.
+
 - **`docs/spec/05-dbt-project-generation.md`** — pins the blueprint ↔ dbt layer mapping as a
   committed contract (#17): `raw` is a *source* declaration dbt never writes to, `staging` is
   `stg_<source>__<entity>s` as views, `intermediate` is `int_<entity>__<verb>`, and marts are
