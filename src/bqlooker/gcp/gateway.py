@@ -52,6 +52,10 @@ class BigQueryGateway(Protocol):
         """Every dataset id in the project."""
         ...
 
+    def list_tables(self, dataset_id: str) -> list[str]:
+        """Every table id in one dataset, so a generator can introspect what actually landed."""
+        ...
+
     def create_dataset(self, state: DatasetState) -> None:
         """Create a dataset with the given state."""
         ...

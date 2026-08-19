@@ -22,6 +22,7 @@ from . import __version__
 from .blueprint import list_builtin_blueprints, load_blueprint
 from .collect import plan_collection
 from .config import Settings
+from .dbt import generate_project
 from .docgen import write_documents
 from .environment import Environment
 from .errors import BqlError
@@ -338,6 +339,73 @@ def apply(
     console.print("\nDocumentation regenerated:")
     for path in written:
         console.print(f"  {path}")
+
+
+dbt_app = typer.Typer(
+    name="dbt",
+    help="Generate and run the dbt project that transforms this environment's data.",
+    no_args_is_help=True,
+)
+app.add_typer(dbt_app)
+
+
+@dbt_app.command(name="init")
+def dbt_init(
+    slug: str,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", help="Where to write the project. Defaults to the data dir."),
+    ] = None,
+    offline: OfflineOption = False,
+    data_dir: DataDirOption = None,
+) -> None:
+    """Generate a dbt project bound to this environment.
+
+    Pure local file generation — it touches no Google Cloud state, so there is no
+    `--no-dry-run`. With credentials it introspects the raw dataset and emits a source entry
+    and a 1:1 staging stub per table; `--offline` generates the same structure from the
+    blueprint alone, with an empty source list.
+    """
+    settings = _settings(data_dir)
+    environment = Environment.load(settings, slug)
+    blueprint = environment.load_blueprint()
+
+    raw_dataset = f"{environment.slug}_{blueprint.layers[0].key}"
+    gateway = _gateway(environment.project_id, offline, settings)
+    tables = gateway.list_tables(raw_dataset)
+    if not tables:
+        console.print(
+            f"[yellow]No tables in {raw_dataset} yet[/yellow] — generating the structure with an "
+            "empty source list. Load something with [bold]bql load[/bold], then re-run this to "
+            "get its source entry and staging stub."
+        )
+
+    # The manifest table is bql's own bookkeeping, not client data, so it gets no staging
+    # model. Generating `stg_..._bql_load_manifest` would put our audit trail in the client's
+    # analytics DAG.
+    tables = [t for t in tables if t != MANIFEST_TABLE]
+
+    destination = Path(output) if output else settings.data_dir / "dbt" / environment.slug
+    project = generate_project(
+        environment,
+        destination,
+        blueprint,
+        raw_tables=tables,
+        impersonate_service_account=settings.impersonate_service_account,
+    )
+
+    console.print(f"\n[green]Generated[/green] dbt project → {project.root}")
+    for path in project.files:
+        console.print(f"  {path.relative_to(project.root)}")
+    console.print(
+        Panel(
+            f"[bold]profiles.yml is keyless[/bold] and lives in the data directory, not the "
+            f"repo.\n"
+            f"Sources declared: {len(project.sources) or 'none yet'}\n\n"
+            f"Next:  [bold]bql dbt build {slug}[/bold]",
+            border_style="cyan",
+        )
+    )
 
 
 @app.command(name="collect")
