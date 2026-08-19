@@ -9,6 +9,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Raw data now lands in a Cloud Storage bucket first; nothing loads into BigQuery
+  directly** (#9). The spec described clients loading straight into `<slug>_raw`, which is no
+  longer the design. Preparing raw against objects in a bucket costs nothing on BigQuery's
+  query meter, the delivered file survives byte for byte as the audit trail, a botched load
+  re-runs from the same object, and archive storage classes undercut BigQuery long-term
+  storage. `docs/spec/02` gains a **The landing bucket** section covering the enforced
+  settings, the bucket/dataset location-compatibility constraint, bucket-scoped IAM, and the
+  three client delivery paths; `docs/spec/04` gains the delivery journey and the bucket steps
+  in the bootstrap script; `docs/spec/01` and the README follow. Documentation only — no code
+  implements the bucket yet (#10-#14).
+
 - **Layer vocabulary now follows dbt's de-facto standard** — `raw` → `staging` →
   `intermediate` → `marts`, replacing `raw` → `staging` → `clean` → `analysis` (#5). Two
   findings drove this past a simple rename: the old `clean` layer was defined as the conformed

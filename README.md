@@ -17,8 +17,9 @@ off later.
 
 ## What it creates
 
-From the `standard` blueprint, four datasets per environment, each a stage in the path from
-raw client data to a dashboard:
+From the `standard` blueprint, one Cloud Storage landing bucket and four datasets per
+environment — the bucket is where the client's data arrives, and the datasets are the stages
+on its way to a dashboard:
 
 | Dataset | Holds |
 | --- | --- |
@@ -26,6 +27,22 @@ raw client data to a dashboard:
 | `<slug>_staging` | Type-cast, deduplicated, renamed. One view per raw table, no joins yet. |
 | `<slug>_intermediate` | The modelling work — the first joins across sources, regraining, complex logic built up in readable steps. Not published. |
 | `<slug>_marts` | The finished, business-ready tables and views. Looker Studio reads only from here. |
+
+Plus the bucket that feeds it:
+
+| Resource | Holds |
+| --- | --- |
+| `<slug>-landing` | Every file the client delivers, byte for byte, under its original name. Uniform bucket-level access on, public access prevention enforced, object versioning on — none of which are configurable, because each is a way client data leaks or becomes unrecoverable. |
+
+**Raw data lands in the bucket first, and BigQuery is loaded from the bucket. Nothing loads
+into BigQuery directly, and no client is ever asked to.** Preparing data against objects costs
+nothing on BigQuery's query meter; the delivered file survives a bad load; and archive storage
+classes undercut BigQuery for data kept for audit but rarely read. The bucket's location is
+fixed at creation and must be compatible with the datasets' — the second irreversible decision
+the wizard asks about explicitly.
+
+Clients deliver by a signed upload link (no Google account needed), from their own FTP/SFTP
+server, or by uploading to the bucket themselves.
 
 The layering isn't arbitrary: the three transformation names are **dbt's de-facto standard**
 (staging → intermediate → marts), which Google's own Dataform best practices also prescribe.
