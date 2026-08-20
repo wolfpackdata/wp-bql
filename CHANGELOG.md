@@ -133,9 +133,14 @@ different auth models. See `docs/spec/05-dbt-project-generation.md`.
 ### Known limitation
 
 "We send you a link" is not yet true end to end for a non-technical client. A signed PUT URL
-needs `curl` or a small upload page that posts to it, and only the first exists. `bql` now
-prints the exact `curl` command rather than leaving the operator to work it out, but whether
-to ship an upload page is an open product decision — see `docs/spec/04-client-onboarding.md`.
+needs `curl` or a small upload page that posts to it, and only the first exists — `bql` prints
+the exact `curl` command rather than leaving the operator to work it out.
+
+**The mechanism is now decided** (2026-08-19): the link a client receives will be a page on
+their own subdomain carrying the signed URL. It is not built. Two constraints recorded in
+`docs/spec/04-client-onboarding.md` so they are not discovered late — a signed URL cannot
+outlive seven days, and a browser upload to one fails without bucket CORS, which `curl` does
+not need.
 
 - **Pre-flight covers the landing bucket** (#11). `bql doctor` probes the five Cloud Storage
   permissions as a set — every gap named in one run, matching the BigQuery probe — and

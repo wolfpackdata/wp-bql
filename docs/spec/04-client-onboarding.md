@@ -106,11 +106,18 @@ The client needs no Google Cloud account, no login, and no permission at all —
 this the only path that works when the person holding the data is not the person who
 administers the cloud project. It is also the path with the least to explain.
 
-*The honest caveat:* a signed PUT URL is not something a non-technical person can use by
-clicking it. Making "we send you a link" true end to end requires either a minimal upload page
-that posts to the URL, or documenting a `curl` invocation and accepting the narrower audience.
-That is an open product decision, not a detail — the client-facing documentation currently
-describes the experience rather than the mechanism.
+*The mechanism, decided 2026-08-19.* A signed PUT URL is not something a non-technical person
+can use by clicking it, so the link a client receives is **a page on their own subdomain** —
+`c555.wolfstrategyllc.com` — which carries the signed URL and gives them a file picker. Client
+codes rather than client names keep the hostname from disclosing who the client is.
+
+**Not built yet**, and until it is, "we send you a link" holds only for a client comfortable at
+a terminal; `bql upload-url` prints the `curl` invocation alongside the URL for that case. Two
+constraints shape the build and are worth stating here because both are easy to discover late:
+a signed URL cannot outlive **seven days**, so a page with one baked in goes stale within a
+week unless it is regenerated per delivery or can request a fresh one; and a browser upload to
+a signed URL **fails without CORS configured on the bucket**, which `curl` does not need and
+the bucket does not currently have.
 
 **2. Your own FTP/SFTP server.** For clients whose IT or security policy dictates how data
 leaves their systems. They host the files and issue us credentials; we collect. Nothing is
