@@ -467,20 +467,21 @@ kept free of jargon, and the `layer-alias` label preserves the old vocabulary on
 themselves. The client document also gained a "Stage" column so the plain-language name sits
 beside every dataset id.
 
-### Still open: whether to emit a transformation project
+### Settled: the toolchain was adopted too
 
-Adopting the **names** is separable from adopting the **toolchain**, and only the names were
-adopted. Nothing in `bql` generates a dbt or Dataform project.
+Adopting the **names** was separable from adopting the **toolchain**, and for a while only the
+names were. That is no longer the case: `bql dbt init` generates a dbt project bound to these
+layers and `bql dbt build` runs it, decided and built 2026-08-19 (D16 in
+[01-product-overview.md](01-product-overview.md)).
 
-That remains a real opportunity — `dbt init` does not create the staging/intermediate/marts
-folders, and `dbt-codegen` prints SQL to the terminal for copy-paste rather than writing
-files, so "introspect the raw tables and write a correctly-structured project to disk" is
-unserved by first-party tooling. It is also a real cost: a toolchain dependency, a
-`profiles.yml`, and a second system a client may not want, in a product whose stated v1
-workflow is transformation in local Python with loads to BigQuery. Deferred deliberately, and
-tracked in [01-product-overview.md](01-product-overview.md).
+The gap was real and first-party tooling still leaves it open — `dbt init` does not create the
+staging/intermediate/marts folders, and `dbt-codegen` prints SQL to the terminal rather than
+writing files — so "introspect the raw tables and write a correctly-structured project to disk"
+had no off-the-shelf answer. The cost was equally real: a toolchain dependency, a
+`profiles.yml`, and a second system a client may not want. It is carried as an **optional
+extra**, so nothing about a plain `bql` install changes.
 
-**What is no longer open is the mapping.** If a transformation project is ever generated, the
+**The mapping was settled first, and separately.** If a transformation project is ever generated, the
 layers above bind to dbt's structure exactly one way, and
 [05-dbt-project-generation.md](05-dbt-project-generation.md) pins it: `raw` is a *source*
 declaration and dbt never writes to it; `staging` is `stg_<source>__<entity>s` as views;

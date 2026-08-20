@@ -1,21 +1,20 @@
 # Spec 05 — dbt Project Generation, Driven from Python
 
-> **Status: the mapping is settled; the toolchain is not.** The table under
-> [Layer mapping](#layer-mapping--the-contract) is a **committed contract** — it falls out of
-> the vocabulary decision already made in
-> [02-environment-blueprint.md](02-environment-blueprint.md) and D13 in
-> [01-product-overview.md](01-product-overview.md), and code may depend on it. Everything
-> after it is **planned design**: nothing in [`src/bqlooker/`](../../src/bqlooker/) generates
-> or runs a dbt project today, and one question that decides the auth model —
-> [where dbt executes](#where-dbt-executes--unresolved) — is deliberately left open.
+> **Status: built, and the open questions are closed.** The table under
+> [Layer mapping](#layer-mapping--the-contract) is a **committed contract**, falling out of the
+> vocabulary decision in [02-environment-blueprint.md](02-environment-blueprint.md) and D13 in
+> [01-product-overview.md](01-product-overview.md). `bql dbt init` and `bql dbt build` are
+> implemented in [`src/bqlooker/dbt/`](../../src/bqlooker/dbt/), and the two product questions
+> this spec once left open — **where dbt executes** and **which emitter v1 ships** — were ruled
+> on 2026-08-19. See [Where dbt executes](#where-dbt-executes--decided).
 
 ## In one paragraph
 
-`bql` provisions the four datasets and stops. They are empty containers, and the SQL that
-moves data from `raw` to `marts` is still written by hand. This spec describes closing that
-gap: `bql` generates a correctly-structured dbt project bound to the environment it just
-provisioned, and can run it — **from Python, in-process**, with the same keyless auth posture
-as the rest of the tool and no separate toolchain the consultant has to install and wire up.
+`bql` used to provision the four datasets and stop, leaving empty containers and the SQL that
+moves data from `raw` to `marts` written by hand. That gap is now closed: `bql` generates a
+correctly-structured dbt project bound to the environment it just provisioned, and runs it —
+**from Python, in-process**, with the same keyless auth posture as the rest of the tool and no
+separate toolchain the consultant has to install and wire up.
 The layers `bql` already creates *are* the dbt convention, so nothing new is invented; the
 generator's job is to write the folders, the YAML and the stubs that first-party tooling
 leaves to the operator.
@@ -180,43 +179,50 @@ generator refuses to emit a `keyfile:` field at all.
 
 ---
 
-## Where dbt executes — unresolved
+## Where dbt executes — decided
 
-**This is the open question, and it is a product call rather than a technical one.** The auth
-table above quietly assumes dbt runs on a human's machine, on ADC. Two things collide with
-that.
+**Ruled 2026-08-19 (Ry): v1 runs dbt from the consultant's machine, on ADC or impersonation.**
+Cloud Run and Dataform-in-BigQuery are deferred. The auth table above is therefore the design,
+not an assumption pending confirmation.
 
-**It is a pivot away from the recorded product description.** The transcript — the repo's
-source of truth — says *"that transformation will still happen in Python, locally, because it's
-faster… and then I'll push tables to BigQuery."* dbt is in-warehouse SQL: the compute moves
-from the laptop into BigQuery, and the bill moves with it. That is a different architecture,
-not an extension of the recorded one, and [01](01-product-overview.md) still lists
-transformation as out of scope for exactly that reason. Adopting dbt should be recorded as a
-deliberate change of direction, not arrived at by implication.
+The ruling carries a distinction worth quoting, because it dissolves what looked like a
+conflict with the recorded product description: **the laptop is the orchestrator; the SQL still
+executes in BigQuery.** Nothing about running dbt locally means the compute is local. What
+moves to the laptop is the *invocation*, not the work.
 
-**A hosted, scheduled model has no laptop ADC.** In a fully-cloud tier with no client-side
-compute, the runner authenticates as its *own* identity — a Cloud Run job's service account, or
-workload identity federation — not as a human's ADC. That changes the auth model, the seam, and
-what the bootstrap script has to ask a client for.
+That reframes the transcript line — *"that transformation will still happen in Python, locally,
+because it's faster… and then I'll push tables to BigQuery"* — as being about **where the
+operator sits**, not about where bytes are scanned. Adopting dbt is still a move to in-warehouse
+SQL and the bill still lands on BigQuery's meter; what the ruling settles is that this was
+considered and accepted rather than arrived at by implication.
 
-Three candidates, and the choice decides more than it looks like it does:
+**Cost is controlled where cost actually happens, not by moving the host.** The three levers, in
+the order they bite:
 
-| Option | Auth | What it costs | What it buys |
-| --- | --- | --- | --- |
-| **Consultant's machine** | ADC, human-attributed | Nothing to host; nothing runs when the laptop is closed | Simplest, and matches how stage one already works |
-| **Hosted Cloud Run job** | The job's own service account / WIF | A runner to deploy, monitor and pay for, per client | Scheduling, no client compute, works unattended |
-| **Dataform in BigQuery** | Dataform's service account, inside BigQuery | Abandons dbt's ecosystem; BigQuery-only | Zero runner to host, same BigQuery compute, Google-native |
+| Lever | What it does |
+| --- | --- |
+| **Dry by default** | `bql dbt build` parses and compiles without writing. The expensive thing never runs by accident. |
+| **`--empty` / a sample** | Limits refs and sources to zero rows, so a model that would scan a terabyte scans almost nothing while it is being developed. |
+| **`maximum_bytes_billed`** | The backstop, set natively in the generated profile. A runaway query fails instead of billing. |
 
-**Recommendation, pending a ruling: pick one emitter for v1 and defer the other.** Building both
-dbt and Dataform paths doubles the surface before either has been used once. The consultant's
-machine is the cheapest starting point and the one that matches stage one; hosted execution is
-a second increment with its own spec.
+> ⚠️ **`--empty` is a cost control, not a dry run — and `bql dbt build` does not expose it yet.**
+> It still executes model SQL against BigQuery; it only starves the inputs. That makes it the
+> right tool for cheap iteration and the wrong one for "show me what would happen", which is what
+> the dry path is for. The flag is not currently wired through, so the lever named in the ruling
+> is not reachable from the CLI today.
 
-**Also unresolved, and dependent on the above:** the scheduling mechanism, and the enforced
-efficiency defaults a client-driven runner needs — `maximum_bytes_billed`, partition and
-incremental defaults, and a bytes-per-day ceiling. An unbounded generated query against client
-data is a cost incident, and the guardrail belongs in whichever runner is chosen rather than in
-a convention nobody enforces.
+**Deferred, not dropped:** a hosted runner and its scheduling mechanism, along with the enforced
+efficiency defaults a client-driven runner would need — partition and incremental defaults, and
+a bytes-per-day ceiling. Those belong to whichever runner is eventually chosen, and revisiting
+them is a second increment with its own spec.
+
+## Which emitter — decided
+
+**Ruled 2026-08-19 (Ry): v1 emits dbt.** Dataform is deferred unless a client forbids dbt or
+already lives in it — a client-driven exception rather than a roadmap item.
+
+Building both paths would double the surface before either had been used once, and the two are
+structurally similar enough that a second emitter is a later port rather than a parallel design.
 
 ---
 
@@ -321,12 +327,13 @@ against a real install rather than documentation:
 | Does it install as an optional extra? | Yes, no conflicts with `bqlooker[gcp]` — but it is a 10× footprint increase. |
 | Does `+schema:` produce the right dataset ids? | Verified: target `acme` + `+schema: staging` → `acme_staging`. |
 
-Two things the research could **not** close, both requiring live credentials or a decision:
+One thing the research could **not** close, because it requires live credentials:
+**whether the impersonated credentials actually resolve** against a real client project with
+`roles/iam.serviceAccountTokenCreator` and nothing more. That is the QA task.
 
-1. **Whether the impersonated credentials actually resolve** against a real client project with
-   `roles/iam.serviceAccountTokenCreator` and nothing more. That is the QA task.
-2. **Whether to emit a Dataform project** as a second target for BigQuery-only clients.
-   Deferred; see the recommendation to pick one emitter for v1.
+*(The other question this list once carried — whether to emit a Dataform project as a second
+target — was ruled on 2026-08-19: v1 emits dbt, and Dataform is deferred unless a client
+forbids dbt or already lives in it.)*
 
 ## Two things the generated project must set
 
