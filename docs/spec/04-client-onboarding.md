@@ -111,13 +111,28 @@ can use by clicking it, so the link a client receives is **a page on their own s
 `c555.wolfstrategyllc.com` — which carries the signed URL and gives them a file picker. Client
 codes rather than client names keep the hostname from disclosing who the client is.
 
+The page carries a **signed POST policy** and a plain HTML form — not the signed `PUT` URL the
+CLI issues today. The two are different artifacts, and the difference is the whole point: a
+`PUT` URL is not clickable (clicking issues a `GET`, and the signature is bound to `PUT`), and
+uploading to one from a browser needs JavaScript, which in turn needs **CORS configured on the
+bucket**. A cross-origin form post has always been permitted without CORS, so the policy form
+needs no bucket configuration at all. *If the form is ever replaced with a `fetch`-based
+uploader to gain a progress bar, CORS returns — that is the trade.*
+
+Pages are hosted per client behind **Cloudflare**, at a subdomain keyed by an opaque client
+code rather than the client's name, so a hostname never discloses who a client is.
+
 **Not built yet**, and until it is, "we send you a link" holds only for a client comfortable at
-a terminal; `bql upload-url` prints the `curl` invocation alongside the URL for that case. Two
-constraints shape the build and are worth stating here because both are easy to discover late:
-a signed URL cannot outlive **seven days**, so a page with one baked in goes stale within a
-week unless it is regenerated per delivery or can request a fresh one; and a browser upload to
-a signed URL **fails without CORS configured on the bucket**, which `curl` does not need and
-the bucket does not currently have.
+a terminal; `bql upload-url` prints the `curl` invocation alongside the URL for that case.
+
+One constraint shapes the build and is worth stating because it is easy to discover late: a
+signed policy cannot outlive **seven days**. Rather than answer that with a backend that mints
+one on demand, the page is **regenerated per delivery** — which costs little, since links are
+already single-purpose and short-lived by design and a delivery already involves a request to
+us. A signing service remains available as a later upgrade.
+
+**The page URL is itself a credential.** It carries upload authority for one path, so it wants
+the same handling the raw link did: one recipient, short-lived, never indexed.
 
 **2. Your own FTP/SFTP server.** For clients whose IT or security policy dictates how data
 leaves their systems. They host the files and issue us credentials; we collect. Nothing is

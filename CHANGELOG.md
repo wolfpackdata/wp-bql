@@ -137,10 +137,14 @@ needs `curl` or a small upload page that posts to it, and only the first exists 
 the exact `curl` command rather than leaving the operator to work it out.
 
 **The mechanism is now decided** (2026-08-19): the link a client receives will be a page on
-their own subdomain carrying the signed URL. It is not built. Two constraints recorded in
-`docs/spec/04-client-onboarding.md` so they are not discovered late — a signed URL cannot
-outlive seven days, and a browser upload to one fails without bucket CORS, which `curl` does
-not need.
+their own subdomain, hosted behind Cloudflare, carrying a **signed POST policy** and a plain
+HTML form. Not built.
+
+Choosing a policy form over the signed `PUT` URL removes the bucket CORS work entirely — a
+cross-origin form post has always been allowed, where a JavaScript upload to a `PUT` URL is
+not. The one constraint that remains is recorded in `docs/spec/04-client-onboarding.md` so it
+is not discovered late: a signed policy cannot outlive seven days, so the page is regenerated
+per delivery rather than backed by a service that mints one on demand.
 
 - **Pre-flight covers the landing bucket** (#11). `bql doctor` probes the five Cloud Storage
   permissions as a set — every gap named in one run, matching the BigQuery probe — and
