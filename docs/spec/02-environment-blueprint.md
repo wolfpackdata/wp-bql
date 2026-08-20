@@ -201,6 +201,27 @@ it is ever deleted at all. The shipped blueprint tiers to Nearline at 90 days an
 365, and declares **no delete rule**; a blueprint that adds one is allowed but is named in the
 plan as deleting client files, because the bucket holds the only copy of what was sent.
 
+**The tiering curve is settled, and two things about it were decided rather than defaulted**
+(2026-08-19):
+
+- **Archive is deliberately not in the ladder.** At the volumes engagements are expected to
+  run at — below roughly 100 GB per client — the saving over Coldline is cents a month, while
+  Archive carries the highest retrieval fee of any class. The landing bucket is the one
+  resource in the environment that exists precisely so it *can* be re-read, so making a full
+  reload materially more expensive to save cents is the wrong trade at this size. Tracked as a
+  future enhancement, to revisit when a bucket passes a few hundred GB of data older than two
+  years.
+- **The 90/365 thresholds trip no minimum-duration charges.** Objects sit in Nearline for 275
+  days against a 30-day minimum, and in Coldline indefinitely. A more aggressive curve —
+  Nearline at 10 days, say — would incur early-transition charges and could cost *more* than
+  no tiering at all. Anyone editing these numbers should check that property still holds.
+
+**Noncurrent versions are kept indefinitely, by the same reasoning.** Versioning is enforced,
+so an overwritten delivery leaves a prior version behind, and the `age` conditions above tier
+those down alongside live objects but never remove them. That is unbounded growth in
+principle; at the volumes above it is not worth a rule, and a client who overwrites the same
+filename nightly is the case that would change the answer.
+
 ### The name, and the namespace it lives in
 
 The bucket is `<project-id>-<slug>-<name_suffix>`, and the project id leads for a reason worth
