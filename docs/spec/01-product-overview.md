@@ -150,23 +150,15 @@ Studio connection URL; an isolated test instance.
 
 | D15 | **Raw lands in Cloud Storage first; nothing loads into BigQuery directly** | The blueprint provisions one bucket alongside the four datasets, and it is the only way in. Four reasons, in descending weight: preparing data against objects costs nothing on BigQuery's query meter, where preparing it out of a BigQuery table means paying to extract data that was only stored there; the delivered file survives byte for byte, which is what makes the traceability claim literally true rather than rhetorical; a botched load re-runs from the same object instead of needing a fresh copy from the client; and Nearline/Coldline/Archive undercut BigQuery long-term storage for data kept for audit. The fifth reason is that it is *one* ingestion path to build and support instead of two that drift. The cost is a second irreversible location decision, since bucket and dataset locations must be compatible or every load fails. | [02-environment-blueprint.md](02-environment-blueprint.md#the-landing-bucket) |
 
-### The decision that remains open
+| D16 | **Emit a dbt project, run from the consultant's machine** | Decided 2026-08-19, closing what had been this document's one open question. `bql dbt init` generates a project bound to the provisioned environment and `bql dbt build` runs it, in-process on ADC or impersonation. **The laptop is the orchestrator; the SQL still executes in BigQuery** — which is what reconciles this with the transcript's *"that transformation will still happen in Python, locally"*: the line is about where the operator sits, not about where bytes are scanned. Cost is controlled where cost happens — dry by default, `--empty` or a sample while developing, and `maximum_bytes_billed` as the backstop — rather than by moving the host. **v1 emits dbt only**; Dataform is deferred unless a client forbids dbt or already lives in it, and a hosted runner is a later increment. | [`dbt/`](../../src/bqlooker/dbt/), [05-dbt-project-generation.md](05-dbt-project-generation.md) |
 
-**Whether to emit a transformation project at all.** The tool could generate a dbt or Dataform
-project scaffolded against the datasets it creates. Nothing in the current implementation does,
-and this is separable from D13 above: the layer *names* are dbt's, the *toolchain* is not
-adopted. First-party tooling genuinely leaves the gap open — `dbt init` does not create the
-staging/intermediate/marts folders, and `dbt-codegen` prints SQL to the terminal rather than
-writing files — but taking it on means a dependency, a `profiles.yml`, and a second system in a
-product whose stated v1 workflow is local Python transformation with loads to BigQuery.
+### No decisions remain open
 
-The design is now written up in [05-dbt-project-generation.md](05-dbt-project-generation.md),
-which settles the **layer mapping** as a committed contract while leaving the decision itself
-open. Two things have to be answered before the toolchain is adopted, and neither is
-technical: whether the pivot from local-Python transformation to in-warehouse ELT is
-deliberate — the transcript says transformation happens locally, and the transcript is this
-repo's source of truth — and **where dbt executes**, since the consultant's machine, a hosted
-Cloud Run job, and Dataform-in-BigQuery imply three different auth models.
+The transformation question — whether to emit a project at all, which toolchain, and where it
+runs — is closed by D16 above and specified in
+[05-dbt-project-generation.md](05-dbt-project-generation.md). What remains is **deferred work
+with a known shape** rather than an unanswered question: a hosted, scheduled runner and the
+efficiency defaults it would need, and a Dataform emitter if a client ever requires one.
 
 ---
 

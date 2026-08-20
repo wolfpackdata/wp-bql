@@ -30,12 +30,28 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   upstream failure, and flagging it would bury the one that matters.
 - The generated internal runbook gains a **Transformation layer** section and both dbt commands.
 
+### Decided
+
+**Where dbt executes, and which emitter ships** — both ruled 2026-08-19, closing the last open
+questions in `docs/spec/05-dbt-project-generation.md`.
+
+- **v1 runs dbt from the consultant's machine**, on ADC or impersonation. A hosted Cloud Run
+  runner and Dataform-in-BigQuery are deferred. The distinction that dissolves the apparent
+  conflict with the recorded product description: **the laptop is the orchestrator; the SQL
+  still executes in BigQuery.** Running dbt locally does not make the compute local — what
+  moves to the laptop is the invocation, not the work.
+- **Cost is controlled where cost happens**, not by moving the host: dry by default, `--empty`
+  or a sample while developing, and `maximum_bytes_billed` as the backstop.
+- **v1 emits dbt only.** Dataform is deferred unless a client forbids dbt or already lives in
+  it — a client-driven exception rather than a roadmap item.
+
 ### Known limitation
 
-**Where dbt executes is still open.** This builds the consultant's-machine path on ADC, which
-is what stage one already assumes. A hosted runner authenticates as its own identity rather
-than a human's, and Dataform-in-BigQuery avoids hosting a runner at all — the three imply
-different auth models. See `docs/spec/05-dbt-project-generation.md`.
+**`--empty` is named as a cost lever but is not reachable from the CLI.** `bql dbt build` does
+not expose it. It is a genuine cost control — it starves the inputs, so a model that would scan
+a terabyte scans almost nothing — but it is *not* a dry run, since it still executes model SQL
+against BigQuery. Wiring it through as an explicit flag, distinct from `--dry-run`, is
+outstanding.
 
 - **`bql dbt init <slug>`** generates a dbt project bound to an environment `bql` already
   provisioned (#26). Pure local file generation — it touches no Google Cloud state, so there
