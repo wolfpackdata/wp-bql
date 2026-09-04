@@ -1,50 +1,69 @@
-# The AI-review merge gate — canonical template.
+# The AI-review merge gate — CALLER STUB. Canonical template (#105).
 #
-# Copy to .github/workflows/ai-review-gate.yml in a repo, then mark the check
-# `needs-ai-review must be clear` required in that repo's `sop-develop` AND `sop-main` rulesets
-# (docs/sop/09-roles-and-permissions.md). The workflow on its own reports and blocks nothing.
+# Copy to `.github/workflows/ai-review-gate.yml` in a repo; `scripts/retrofit-repo.sh` installs
+# it fleet-wide, byte-for-byte, and `scripts/sop-audit.sh` reports the repo's mode as `stub`.
+# Then mark the check `needs-ai-review must be clear` required in that repo's `sop-develop` AND
+# `sop-main` rulesets (docs/sop/09-roles-and-permissions.md). The stub on its own reports; the
+# ruleset is what blocks, and the two halves are installed in that order.
 #
-# `needs-ai-review` means the review stage is PENDING. This check fails while the label is on
-# the pull request and passes when it is not, so the merge button stays disabled until a human
-# or the implementer deliberately takes the label off.
+# ALL OF THE LOGIC LIVES IN ONE PLACE:
+# `wolfpackdata/wp-github-sop/.github/workflows/ai-review-gate.yml`. Read that file for what the
+# gate does and why — the pending-not-failing design, the last-event safety, the fork-PR gap.
+# Changing the gate for the whole fleet is one edit there plus moving the `workflows-v1` tag; it
+# is no longer 35 pull requests.
 #
-# It gates on the LABEL, not on the findings: nothing here reads findings.json, which lives in
-# a git-ignored run folder on someone's machine. The severity judgement stays with the roles;
-# this makes the stage impossible to skip silently.
+# THE THREE LINES YOU MUST NOT LOSE, and why they are here rather than there:
 #
-# Why not a model hook: a hook runs on the developer's machine, binds one model at a time, and
-# is trusted by the very process it is meant to constrain — it can advise an agent and cannot
-# gate a merge button. Put the enforcement where the effect lands. See docs/sop/10-ai-review.md.
+#   * `types: [opened, reopened, synchronize, labeled, unlabeled]` — the CALLER owns the trigger
+#     list. Without `labeled` / `unlabeled` the check only re-evaluates on a push, so removing
+#     the label would leave a stale pending check and the only way to open the gate would be an
+#     empty commit.
+#   * `statuses: write` — publishes the commit status that IS the required context. It replaced
+#     `checks: write` in #122: a check run belongs to a check suite the API cannot choose, so from
+#     the second workflow run onward the gate's own newest run published nothing the ruleset could
+#     see and every labelled pull request merged on an admin bypass. A commit status has no suite
+#     — newest wins, per context, whichever run wrote it.
+#   * `pull-requests: write` — the UNION the two called jobs need, and the caller can only grant
+#     the union (#116). `publish-gate-status` narrows it to `read` in the reusable file, where it
+#     is used to read the PR's CURRENT labels rather than trust the event payload; the second job,
+#     `request-review`, needs `write` to ask `main-wolfpack` for the review when the label lands.
+#     Each job declares its own block there, so this line is a CEILING, not what either job runs
+#     with. A called workflow's `GITHUB_TOKEN` permissions can only be DOWNGRADED by the callee,
+#     never escalated, so what is not granted here cannot be recovered there: a stub left at
+#     `pull-requests: read` gates correctly and 403s on the review request, by name.
+#
+# THE REF IS A TAG, ON PURPOSE — `@workflows-v1`, never `@develop` and never a branch. A branch
+# ref would push every commit on `develop` straight into 32 repos' merge gates with no staging
+# and no rollback point. The tag is moved by the Admin alone, deliberately, after the change is
+# proven on `wp-github-sop` itself; a `sop-workflow-tags` ruleset protects it from everyone else
+# and from a plain (non-forced) update. Ref policy, rollout and rollback: docs/sop/10-ai-review.md.
+#
+# THE THREE PUBLIC REPOS DO NOT GET THIS FILE. `setmaster`, `wp-website` and
+# `wolfpackdata/.github` cannot resolve a reusable workflow in a private repository at all, so
+# they carry a standalone copy from `assets/workflows-local/` instead — recommendation J,
+# docs/sop/10-ai-review.md. `scripts/retrofit-repo.sh` derives which of the two a repo gets from
+# the repo's own visibility, and `--stubs` / `--local-copies` override it.
+#
+# FORK PRs ARE UNCHANGED AND STILL FAIL CLOSED. A fork PR's token is read-only whatever this
+# block says; the check run cannot be published, the required context is expected-and-never-
+# reported, and the merge is blocked. Push the branch to the repository and open the PR there.
+#
+# FAN-OUT PROVENANCE — a sweep that copies this file inherits the review of the pull request named
+# by `--source-pr`, and `scripts/retrofit-repo.sh` accepts that pull request only when its OWN
+# reviewed diff touched this path, so when a change splits the four workflow templates across two
+# pull requests the next fan-out needs one pull request — a header-only edit is enough — whose diff
+# touched every template it will copy (docs/sop/10-ai-review.md, "The evidence the PR must carry").
 
 name: AI review gate
 
 on:
   pull_request:
-    # `labeled` / `unlabeled` are the load-bearing pair: without them the check would only
-    # re-evaluate on a push, so removing the label would leave a stale red check and the only
-    # way to open the gate would be an empty commit — a guardrail whose release valve is a lie
-    # about the code.
     types: [opened, reopened, synchronize, labeled, unlabeled]
 
-# No API calls are made — the labels arrive in the event payload — so the job gets no token.
-permissions: {}
+permissions:
+  statuses: write
+  pull-requests: write
 
 jobs:
   gate:
-    # This name is what gets marked required in the ruleset. Changing it silently un-requires
-    # the check in every repo already configured against the old name.
-    name: needs-ai-review must be clear
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Fail while the AI-review stage is pending
-        if: contains(github.event.pull_request.labels.*.name, 'needs-ai-review')
-        run: |
-          echo "::error title=AI review pending::This PR carries 'needs-ai-review', so the AI-review stage has not been closed out."
-          echo "Remove the label once the review has been posted and every P0/P1 finding is resolved or overridden in writing."
-          echo "See docs/sop/10-ai-review.md in wolfpackdata/wp-github-sop."
-          exit 1
-
-      - name: Stage clear
-        if: ${{ !contains(github.event.pull_request.labels.*.name, 'needs-ai-review') }}
-        run: echo "No 'needs-ai-review' label on this PR — gate open."
+    uses: wolfpackdata/wp-github-sop/.github/workflows/ai-review-gate.yml@workflows-v1
