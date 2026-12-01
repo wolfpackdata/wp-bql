@@ -6,7 +6,7 @@
 # work rather than reporting a verdict.
 #
 # ALL OF THE LOGIC LIVES IN ONE PLACE:
-# `wolfpackdata/wp-github-sop/.github/workflows/fixed-on-develop.yml`. Read that file for what
+# `wolfpackdata/wp-github-sop-public/.github/workflows/fixed-on-develop.yml`. Read that file for what
 # counts as a reference, why closing keywords are never matched, and why the job warns rather
 # than failing when an issue cannot be labeled.
 #
@@ -49,4 +49,4 @@ permissions:
 
 jobs:
   label:
-    uses: wolfpackdata/wp-github-sop/.github/workflows/fixed-on-develop.yml@workflows-v1
+    uses: wolfpackdata/wp-github-sop-public/.github/workflows/fixed-on-develop.yml@workflows-v1

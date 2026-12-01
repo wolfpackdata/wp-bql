@@ -19,7 +19,7 @@ not built, and is specified in [04-client-onboarding.md](04-client-onboarding.md
 ## What the product is
 
 The recorded product description
-([`transcripts/2026-07-21-product-description.srt`](../../transcripts/2026-07-21-product-description.srt))
+(`_private/transcripts/2026-07-21-product-description.srt`, kept local-only)
 frames it plainly: a workflow product that takes in a Google account for a workspace with
 BigQuery enabled and "creates a BigQuery environment with datasets for a client analysis
 project," where the datasets are the ones "typical of a data engineering ETL" plus analysis

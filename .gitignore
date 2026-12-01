@@ -30,3 +30,6 @@ Thumbs.db
 
 # Codex review evidence packs (wp-github-sop topic 08) - never committed
 .code-review-runs/
+
+# Local-only sensitive material, kept out of the (public) repo
+_private/

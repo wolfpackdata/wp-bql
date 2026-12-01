@@ -237,7 +237,6 @@ src/bqlooker/
 docs/
   spec/            # the written specification
   research/        # capability and prior-art research backing the design decisions
-transcripts/       # the original recorded product description
 ```
 
 ---
@@ -248,7 +247,7 @@ transcripts/       # the original recorded product description
   the internal wizard, and the stage-two client onboarding flow.
 - [docs/research/](docs/research/) — what Python can and cannot do against Google Cloud, and
   the buy-vs-build landscape review.
-- [transcripts/](transcripts/) — the original recorded description this was all derived from.
+- The original recorded description this was all derived from is kept local-only (`_private/transcripts/`), not in the repo.
 
 ---
 

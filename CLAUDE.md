@@ -36,7 +36,7 @@ the client-facing onboarding + authorization flow, where the client owns their o
 and Ry works inside their project as a contractor partner.
 
 **Product source of truth:** the description Ry recorded is checked in verbatim at
-[transcripts/2026-07-21-product-description.srt](transcripts/2026-07-21-product-description.srt).
+`_private/transcripts/2026-07-21-product-description.srt` (kept local-only, not in the repo).
 The written spec derived from it lives in [docs/spec/](docs/spec/); research findings live
 in [docs/research/](docs/research/).
 
